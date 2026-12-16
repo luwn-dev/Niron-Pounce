@@ -1,0 +1,4 @@
+# Security
+Deploy only to infrastructure you control. Pounce forwards the client-supplied PAT to one fixed HTTPS destination; the runtime operator can still inspect traffic. Use a short-lived least-privilege PAT and prefer GitHub's read-only header where applicable. Authorization is not persisted or logged by application code. Disable platform request/body logging and never share PATs or session IDs in issues.
+Local mode binds to 127.0.0.1, checks Host, rejects browser Origin unless an exact origin is configured. Cloud mode also rejects unapproved Origin. No arbitrary upstream or redirect following. CORS is not an authentication mechanism. Request body bounded; no automatic retries; no caching. Transport disconnect closes proxy resources, does not send MCP cancellation.
+Report vulnerabilities privately through the repository owner. Not a security-certified product. Cloud HTTP request quotas and abuse protection remain operator responsibilities.

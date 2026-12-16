@@ -1,0 +1,114 @@
+import {withHeartbeat} from './sse.ts';
+export const UPSTREAM='https://api.githubcopilot.com/mcp/';
+export interface Options {
+  fetcher?: typeof fetch;
+  heartbeatMs?: number;
+  maxBodyBytes?: number;
+  headerTimeoutMs?: number;
+  normalize?: boolean;
+  allowedOrigin?: string;
+}
+const reqHeaders=new Set(['authorization','accept','content-type','mcp-session-id','mcp-protocol-version','last-event-id','mcp-param-owner','mcp-param-repo','x-mcp-toolsets','x-mcp-tools','x-mcp-readonly','x-mcp-lockdown','x-mcp-insiders','user-agent']);
+const resHeaders=new Set(['content-type','mcp-session-id','mcp-protocol-version','retry-after','www-authenticate','allow','x-ratelimit-limit','x-ratelimit-remaining','x-ratelimit-reset','x-github-request-id']);
+const validName=/^[A-Za-z0-9_.-]{1,100}$/;
+function copyHeaders(source:Headers, allowed:Set<string>){
+  const out=new Headers();
+  const nominated=new Set((source.get('connection')??'').toLowerCase().split(',').map(s=>s.trim()));
+  for(const [key,value] of source) if(allowed.has(key)&&!nominated.has(key))out.set(key,value);
+  return out;
+}
+function jsonObject(x:unknown):x is Record<string,unknown>{return typeof x==='object'&&x!==null&&!Array.isArray(x);}
+class LimitError extends Error {}
+async function readLimited(request:Request, limit:number):Promise<Uint8Array<ArrayBuffer>>{
+  const declared=request.headers.get('content-length');
+  if(declared!==null&&(!/^\d+$/.test(declared)||Number(declared)>limit))throw new LimitError();
+  if(!request.body)return new Uint8Array();
+  const reader=request.body.getReader(), chunks:Uint8Array[]=[];let total=0;
+  try{
+    while(true){
+      const {done,value}=await reader.read();if(done)break;
+      total+=value.byteLength;if(total>limit){void reader.cancel().catch(()=>{});throw new LimitError();}
+      chunks.push(value);
+    }
+  }finally{reader.releaseLock();}
+  const out=new Uint8Array(total);let offset=0;
+  for(const bytes of chunks){out.set(bytes,offset);offset+=bytes.length;}
+  return out;
+}
+export function createProxy(options:Options={}){
+  const {fetcher=fetch,heartbeatMs=15000,maxBodyBytes=1048576,headerTimeoutMs=60000,normalize=true,allowedOrigin}=options;
+  return async function proxy(request:Request):Promise<Response>{
+    const url=new URL(request.url), method=request.method;
+    const origin=request.headers.get('origin');
+    const cors=new Headers({'cache-control':'no-store','vary':'Origin'});
+    if(origin&&origin===allowedOrigin){
+      cors.set('access-control-allow-origin',origin);
+      cors.set('access-control-expose-headers','Mcp-Session-Id, Mcp-Protocol-Version, Retry-After, WWW-Authenticate');
+    }
+    const fail=(status:number,message:string,extra?:Record<string,string>)=>{
+      const h=new Headers(cors);h.set('content-type','text/plain; charset=utf-8');
+      if(extra)for(const[k,v]of Object.entries(extra))h.set(k,v);
+      return new Response(message,{status,headers:h});
+    };
+    if(origin&&origin!==allowedOrigin)return fail(403,'Origin not allowed');
+    if(url.pathname==='/health'&&method==='GET')return fail(200,'ok');
+    if(url.pathname!=='/mcp'&&url.pathname!=='/mcp/')return fail(404,'Not found');
+    if(url.search)return fail(400,'Query parameters not supported');
+    if(method==='OPTIONS'&&origin&&origin===allowedOrigin){
+      const m=request.headers.get('access-control-request-method');
+      if(!m||!['GET','POST','DELETE'].includes(m))return fail(405,'Method not allowed');
+      cors.set('access-control-allow-methods','GET, POST, DELETE, OPTIONS');
+      cors.set('access-control-allow-headers',[...reqHeaders].join(', '));
+      return new Response(null,{status:204,headers:cors});
+    }
+    if(!['GET','POST','DELETE'].includes(method))return fail(405,'Method not allowed',{allow:'GET, POST, DELETE'});
+    const headers=copyHeaders(request.headers,reqHeaders);
+    if(!/^Bearer [A-Za-z0-9._~+\/=-]+$/i.test(headers.get('authorization')??''))return fail(401,'Bearer token required');
+    headers.set('accept-encoding','identity');
+    if(!headers.has('accept')||headers.get('accept')==='*/*')headers.set('accept',method==='GET'?'text/event-stream':'application/json, text/event-stream');
+    let body:Uint8Array<ArrayBuffer>|undefined;
+    if(method==='POST'){
+      if(headers.get('content-type')?.split(';')[0]?.trim().toLowerCase()!=='application/json')return fail(415,'Expected application/json');
+      try{body=await readLimited(request,maxBodyBytes);}catch(e){return fail(e instanceof LimitError?413:400,'Invalid or oversized request body');}
+      try{
+        const parsed:unknown=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(body));
+        if(!jsonObject(parsed))return fail(400,'Expected a JSON-RPC object');
+        if(normalize&&parsed.method==='tools/call'&&jsonObject(parsed.params)&&jsonObject(parsed.params.arguments)){
+          for(const key of ['owner','repo']){
+            const value=parsed.params.arguments[key];
+            if(value===undefined)continue;
+            if(typeof value!=='string'||!validName.test(value)||value==='.'||value==='..')return fail(400,'Invalid owner or repo');
+            headers.set('mcp-param-'+key,value);
+          }
+        }
+      }catch{return fail(400,'Invalid JSON');}
+    }
+    const abort=new AbortController();
+    const onAbort=()=>abort.abort(request.signal.reason);
+    if(request.signal.aborted)onAbort();
+    else request.signal.addEventListener('abort',onAbort,{once:true});
+    const cleanup=()=>request.signal.removeEventListener('abort',onAbort);
+    const timeout=setTimeout(()=>abort.abort(new Error('Upstream timeout')),headerTimeoutMs);
+    let response:Response;
+    try{response=await fetcher(UPSTREAM,{method,headers,body,redirect:'manual',signal:abort.signal});}
+    catch{cleanup();return fail(502,'Upstream unavailable');}
+    finally{clearTimeout(timeout);}
+    if(response.status>=300&&response.status<400){void response.body?.cancel().catch(()=>{});cleanup();return fail(502,'Unexpected upstream redirect');}
+    const outgoing=copyHeaders(response.headers,resHeaders);
+    for(const [k,v]of cors)outgoing.set(k,v);
+    if(!response.body){cleanup();return new Response(null,{status:response.status,headers:outgoing});}
+    const source=response.body;
+    const stream=outgoing.get('content-type')?.split(';')[0]?.trim().toLowerCase()==='text/event-stream'?withHeartbeat(source,heartbeatMs):source;
+    const reader=stream.getReader();
+    let released=false,canceled=false;
+    const release=()=>{cleanup();if(!released){released=true;reader.releaseLock();}};
+    const wrapped=new ReadableStream<Uint8Array>({
+      async pull(c){
+        try{const r=await reader.read();if(canceled)return;if(r.done){release();c.close();}else c.enqueue(r.value);}
+        catch(e){if(!canceled){release();c.error(e);}}
+      },
+      async cancel(reason){canceled=true;cleanup();abort.abort(reason);try{await reader.cancel(reason);}finally{release();}}
+    },{highWaterMark:0});
+    return new Response(wrapped,{status:response.status,headers:outgoing});
+  };
+}
