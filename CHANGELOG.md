@@ -1,4 +1,8 @@
 # Changelog
+## 1.0.3
+- Early SSE keep-alive: for authenticated POST calls (an `mcp-session-id` header is present and the call is not the SHA-256 repair path) the proxy answers `200 text/event-stream` immediately and emits `: keep-alive` comments every `POUNCE_HEARTBEAT_MS` while waiting for upstream, instead of staying silent until upstream headers arrive. This is the fix for client timeouts ("MCP connection is unavailable") on long `push_files` calls.
+- Shipped `wrangler.toml` sets `POUNCE_HEADER_TIMEOUT_MS = "300000"` so long upstream tool calls are not aborted by the proxy before the client's own timeout.
+- `/health` reports `x-pounce-version: 1.0.3`.
 ## 1.0.2
 - Code cleanup, no behaviour change: exported the `Call` type used in public signatures, replaced a non-null assertion in proxy.ts with a narrowed local, named the REST timeout constant, and replaced an `as never` cast in local.ts with a typed `node:stream/web` stream.
 ## 1.0.1
@@ -12,8 +16,8 @@
 - Worker hardening: no exception escapes the fetch handler (JSON 500 with `x-pounce-error: config|internal` plus a `console.error` line), null-body responses for 204/205/304, exception-safe stream release/enqueue/close, header timeout cleared on every path, stream setup failures cancel the upstream.
 - Configuration: trimmed values, empty bindings treated as unset, trailing slash tolerated in POUNCE_ALLOWED_ORIGIN, new POUNCE_DIAG flag (defaults to the SHA-256 fallback value).
 - SHA-256 fallback: lazily allocated frame buffer, 512 KiB frame cap, hex-table digest, HTTP status in REST errors, `[pounce:fallback:<reason>]` diagnostics (ineligible, shape, content-shape, pattern, rest:<status>), last-event-id veto removed for POST.
-- Deployment: `POUNCE_SHA256_FALLBACK = "1"` declared in `wrangler.toml`; plaintext variables created in the Cloudflare dashboard are removed by `wrangler deploy`, so they must live in configuration.
-- CI: lockfile refresh step before `npm ci`; new tag-triggered release workflow.
+- Deployment: `POUNCE_SHA256_FALLBACK = "1"` declared in `wrangler.toml`; plaintext variables created in the Cloudflare dashboard are removed by `wrangler deploy`.
+- CI: lockfile refresh step before `npm ci`; tag-triggered release workflow.
 ## 1.0.0-rc.3
 - Make verified SHA-256 read responses compatible with the official blob-SHA status and modern structured content for safe subsequent writes.
 - Preserve write requests, SHA values, errors and no-retry behavior; verify actual SHA-256 create/update/conflict/delete via a disposable GitHub branch.

@@ -2,7 +2,7 @@ import {withHeartbeat} from './sse.ts';
 import type {Call} from './sha256.ts';
 import {candidate,repairStream} from './sha256.ts';
 export const UPSTREAM='https://api.githubcopilot.com/mcp/';
-export const VERSION='1.0.2';
+export const VERSION='1.0.3';
 export interface Options {
   fetcher?: typeof fetch;
   heartbeatMs?: number;
@@ -53,7 +53,7 @@ export function createProxy(options:Options={}){
       cors.set('access-control-allow-origin',origin);
       cors.set('access-control-expose-headers','Mcp-Session-Id, Mcp-Protocol-Version, Retry-After, WWW-Authenticate');
     }
-    const fail=(status:number,message:string,extra?:Record<string,string>)=>{
+    const fail=(status:number,message:string,extra?:Record<string,string>) => {
       const h=new Headers(cors);h.set('content-type','text/plain; charset=utf-8');
       if(extra)for(const[k,v]of Object.entries(extra))h.set(k,v);
       return new Response(message,{status,headers:h});
@@ -108,6 +108,51 @@ export function createProxy(options:Options={}){
     else request.signal.addEventListener('abort',onAbort,{once:true});
     const cleanup=()=>request.signal.removeEventListener('abort',onAbort);
     const timeout=setTimeout(()=>{try{abort.abort(new Error('Upstream timeout'));}catch{}},headerTimeoutMs);
+    // Early SSE keep-alive (1.0.3): an authenticated POST call (session already
+    // exists, not the SHA-256 repair path) gets its 200 text/event-stream
+    // response immediately. Comments (: keep-alive) are emitted while upstream
+    // is still working; the upstream SSE stream or a JSON body (wrapped as one
+    // data frame) is then forwarded into the same stream. This is what keeps
+    // clients from timing out during long push_files calls.
+    if(method==='POST'&&heartbeatMs>0&&request.headers.has('mcp-session-id')&&!readCall){
+      const pending=fetcher(UPSTREAM,{method,headers,body,redirect:'manual',signal:abort.signal});
+      let settled:Response|undefined;
+      let failed=false;
+      let wake:(()=>void)|undefined;
+      pending.then(r=>{settled=r;try{wake?.();}catch{}},()=>{failed=true;try{wake?.();}catch{}});
+      const beat=new TextEncoder().encode(': keep-alive\n\n');
+      const h=new Headers(cors);
+      h.set('content-type','text/event-stream; charset=utf-8');
+      let timer:ReturnType<typeof setTimeout>|undefined;
+      const stream=new ReadableStream<Uint8Array>({
+        async start(c){
+          while(!settled&&!failed){
+            await new Promise<void>(res=>{wake=res;timer=setTimeout(res,heartbeatMs);});
+            if(timer)clearTimeout(timer);
+            if(settled||failed)break;
+            try{c.enqueue(beat);}catch{return;}
+          }
+          clearTimeout(timeout);cleanup();
+          if(failed||!settled){try{c.error(new Error('upstream unavailable'));}catch{}return;}
+          const r=settled;
+          const ct=(r.headers.get('content-type')??'').split(';')[0].trim().toLowerCase();
+          if(!r.body){try{c.enqueue(new TextEncoder().encode('data: {}\n\n'));c.close();}catch{}return;}
+          try{
+            if(ct==='text/event-stream'){
+              const rd=r.body.getReader();
+              for(;;){const {done,value}=await rd.read();if(done)break;c.enqueue(value);}
+              c.close();
+            }else{
+              const txt=await r.text();
+              c.enqueue(new TextEncoder().encode('data: '+txt.replace(/[\r\n]+/g,' ')+'\n\n'));
+              c.close();
+            }
+          }catch(e){try{c.error(e);}catch{}}
+        },
+        cancel(reason){clearTimeout(timeout);cleanup();try{abort.abort(reason);}catch{}}
+      },{highWaterMark:0});
+      return new Response(stream,{status:200,headers:h});
+    }
     let response:Response;
     try{response=await fetcher(UPSTREAM,{method,headers,body,redirect:'manual',signal:abort.signal});}
     catch{clearTimeout(timeout);cleanup();return fail(502,'Upstream unavailable');}
@@ -131,7 +176,6 @@ export function createProxy(options:Options={}){
         :upstream;
       stream=sse?withHeartbeat(source,heartbeatMs):source;
     }catch{
-      // Never fall through to an uncaught Worker exception after upstream headers.
       void upstream.cancel().catch(()=>{});
       cleanup();
       return fail(502,'Upstream stream unavailable');

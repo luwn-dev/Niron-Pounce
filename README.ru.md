@@ -1,91 +1,69 @@
 # Niron-Pounce
 
-[![CI](https://github.com/luwn-dev/Niron-Pounce/actions/workflows/ci.yml/badge.svg)](https://github.com/luwn-dev/Niron-Pounce/actions/workflows/ci.yml) · [English](README.md) · [Лицензия 0BSD](LICENSE)
+[English](README.md) · [0BSD](LICENSE)
 
-Легкий прокси для официального GitHub MCP Server. Исправляет заголовки owner/repo (экспериментальная функция) и поддерживает открытый SSE-поток с помощью heartbeat при простое.
+**Прямой прокси для официального GitHub MCP.** Исправляет то, на чём реально спотыкаются MCP-клиенты:
 
-`MCP-клиент → Niron-Pounce → api.githubcopilot.com/mcp/`
+1. **Заголовки маршрутизации.** Если клиент передаёт `owner`/`repo` только в аргументах JSON-RPC, прокси сам выставляет `Mcp-Param-owner` / `Mcp-Param-repo` из проверенных аргументов.
+2. **Простои и долгие вызовы.** Между полными SSE-событиями идут комментарии `: keep-alive`. С 1.0.3 на аутентифицированные POST-вызовы прокси отвечает SSE-потоком **сразу**, и `: keep-alive` идут, пока GitHub ещё думает — долгие `push_files` больше не заканчиваются ошибкой `MCP connection is unavailable`.
+3. **`contents API returned malformed Git blob SHA` при чтении** (issue #4066). Опциональное восстановление чтения через read-only REST с проверкой SHA-256 Git-блоба; записи через REST не идут никогда.
 
-**Версия 1.0.0-rc.3.** Автотесты и реальный тест записи через GitHub REST пройдены; сквозная совместимость с Chatbox и удалённым MCP ещё не подтверждена.
+Автономный инструмент: ноль runtime-зависимостей, без SDK, сборщиков и других проектов.
 
-## Быстрый запуск
+`MCP клиент → Niron-Pounce → api.githubcopilot.com/mcp/`
 
-### 1. На компьютере — Windows, Linux, macOS
+**Статус: 1.0.3** — проверено на Cloudflare Worker с реальным MCP-клиентом: initialize, список инструментов, листинги, проверенное чтение файлов, keep-alive во время долгих вызовов.
 
-1. Установи [Node.js 24 LTS](https://nodejs.org/en/download) (минимум 22.18).
-2. Скачай репозиторий (Code → Download ZIP) и распакуй.
-3. Windows: запусти `start.bat`. Linux/macOS: `sh start.sh`. Или выполни `npm start` в папке проекта.
-4. Не закрывай окно. Адрес MCP: `http://127.0.0.1:8787/mcp`.
+## Быстрая проверка (30 секунд)
 
-Для запуска npm-пакеты не нужны. Адрес доступен только на этом компьютере; для телефона используй Cloudflare.
+### Локально (Windows, Linux, macOS)
 
-### 2. В Cloudflare Workers — удобно для Android
+1. Установите Node.js 24 LTS (минимум 22.18).
+2. `start.bat` в Windows, `sh start.sh` в Linux/macOS или `npm start`.
+3. Адрес: `http://127.0.0.1:8787/mcp` (только loopback).
 
-**Через сайт (без терминала):**
+### Cloudflare Workers
 
-1. Войди в [Cloudflare](https://dash.cloudflare.com/) → Workers & Pages → создай Worker → подключи GitHub.
-2. Выбери этот репозиторий или свой fork, ветку `main`.
-3. Root directory: корень репозитория. Build command: `npm ci`. Deploy command: `npm run deploy`.
-4. Нажми Deploy и скопируй полученный HTTPS-адрес Worker. Добавь `/mcp`, например `https://niron-pounce.ТВОЙ-ПОДДОМЕН.workers.dev/mcp`.
+Workers & Pages → создать Worker → подключить этот репозиторий → build `npm ci`, deploy `npm run deploy`. Локально: `npm ci`, `npx wrangler login`, `npm run deploy`.
 
-Или через терминал в папке проекта:
+### Подключение клиента
 
-```sh
-npm ci
-npx wrangler login
-npm run deploy
-```
+Remote MCP, транспорт Streamable HTTP, URL `https://<ваш-воркер>/mcp`, заголовок `Authorization: Bearer <PAT>` (fine-grained токен с минимальными правами).
 
-Разворачивай на своем аккаунте. GitHub PAT в настройки Worker добавлять не нужно. Действуют лимиты тарифа Cloudflare.
-
-### 3. Настройка MCP-клиента (например, Chatbox)
-
-Создай [fine-grained GitHub PAT](https://github.com/settings/personal-access-tokens/new) со сроком действия, доступом только к нужным репозиториям и минимальными правами (например, Contents: read-only для чтения файлов).
-
-В настройках MCP добавь удаленный сервер:
-
-| Поле | Значение |
-|---|---|
-| Имя | Niron-Pounce |
-| Тип | Streamable HTTP (не старый SSE) |
-| URL | Локальный или облачный адрес с `/mcp` |
-| Имя HTTP-заголовка | `Authorization` |
-| Значение | `Bearer YOUR_PAT` |
-
-Дополнительно можно указать `X-MCP-Readonly: true` для режима чтения. Права самого токена остаются в силе. Не добавляй токен в URL, репозиторий, логи или публичные сообщения.
-
-## Если репозиторий использует SHA-256
-
-При ошибке `contents API returned malformed Git blob SHA` ([баг GitHub MCP #4066](https://github.com/github/github-mcp-server/issues/4066)) включи исправление: в Cloudflare Worker → Settings → Variables and Secrets добавь обычную переменную `POUNCE_SHA256_FALLBACK` со значением `1` и передеплой Worker. Для локального запуска задай эту переменную в окружении. URL и PAT в Chatbox менять не нужно.
-
-Режим выключен по умолчанию. Включай его только на собственном сервере, если разрешены прямые REST-запросы с PAT и не требуются дополнительные политики MCP по контролю потоков информации. Восстанавливаем только конкретную ошибку обычного файла: проверяем дерево на закрепленном коммите и SHA-256 блоба. Без записи, симлинков, субмодулей и обхода отказов доступа. Лимит: менее 1 МиБ, до 16 частей пути. Запись остается на официальном MCP с его проверками доступа. Для ошибок обновления см. [инструкцию по SHA-256](docs/SETUP.md#sha-256-writes).
-
-## Безопасность и ограничения
-
-- Запросы передаются только на официальные HTTPS-адреса GitHub MCP и (при включении исправления SHA-256) GitHub REST API. Произвольные адреса и переадресации запрещены.
-- Само приложение не сохраняет и не логирует PAT, идентификаторы сессий или тела запросов; ответы не кэшируются. Владелец хостинга технически может видеть трафик — используй свою инфраструктуру и не включай логирование содержимого.
-- Локальный режим слушает только loopback и проверяет Host. Неизвестные браузерные Origin блокируются, размер запроса ограничен. CORS не заменяет авторизацию.
-- Heartbeat вставляется только между завершенными SSE-событиями. Поддерживаются управление потоком, отмена чтения и передача MCP-заголовков. Автоматических повторов вызовов нет.
-- GitHub проверяет права доступа того же PAT для MCP и REST. Дополнительные серверные политики MCP не эквивалентны REST. Публичный Worker доступен также другим пользователям с их PAT; при необходимости настрой защиту доступа и лимиты.
-
-Прокси не заменяет GitHub MCP. Heartbeat не гарантирует устранение всех таймаутов и обрывов. Коррекция заголовков экспериментальная. OAuth, старый двухадресный SSE и работа с GitHub офлайн не поддерживаются.
-
-## Проверки
-
-- Открой `/health` на адресе прокси: ожидается HTTP 200 и текст `ok`. Это проверка процесса, а не GitHub.
-- Запрос к `/mcp` без токена должен вернуть 401. С токеном проверь подключение, список инструментов и чтение README доступного репозитория.
-- При 401/403 проверь токен, права и Origin; при 502 — доступность GitHub. Если прямое подключение работает, а прокси нет, попробуй `POUNCE_NORMALIZE=0`.
-- Переменные окружения и лимиты: [инструкция по настройке](docs/SETUP.md).
-
-**Результаты RC.1:** 20 автотестов на Linux, Windows и macOS; проверка TypeScript, сборка Worker и интеграционный тест workerd на Linux. Размер сборки — 12,31 КиБ (3,91 КиБ gzip); 0 runtime-зависимостей. p95 локального теста с mock-upstream — 0,139 мс (не сетевая задержка). В RC.2/RC.3 добавлены регрессионные тесты SHA-256; реальные испытания Chatbox и развернутого Worker еще впереди.
+### Проверка
 
 ```sh
-npm ci
-npm test
-npm run typecheck
-npm run build
-npm run test:worker
-npm run bench
+curl -s -i https://<ваш-воркер>/health | head -n 8   # 200 ok + x-pounce-version: 1.0.3
+curl -s -o /dev/null -w '%{http_code}\n' https://<ваш-воркер>/mcp   # 401 без токена
 ```
 
-[Отчет о проверках](docs/VALIDATION.md) · [Безопасность](SECURITY.md) · [Niron-SDO](https://github.com/luwn-dev/Niron-SDO) · [Niron-Genesis](https://github.com/luwn-dev/Niron-Genesis)
+## Что чинит
+
+| Симптом | Причина | Что делает Pounce |
+|---|---|---|
+| Инструменты репозитория ведут себя странно | нет заголовков `Mcp-Param-*` | подставляет их из проверенных аргументов (`POUNCE_NORMALIZE=0` отключает) |
+| `MCP connection is unavailable` после паузы | нет keep-alive | комментарии `: keep-alive` между полными событиями (по умолчанию раз в 15 с) |
+| `MCP connection is unavailable` внутри долгого вызова (`push_files`) | upstream молчит 10–60+ с, клиент не дожидается | **1.0.3:** SSE-поток с keep-alive начинается сразу для аутентифицированных вызовов; ответ upstream вливается в него; `POUNCE_HEADER_TIMEOUT_MS` поднят до 300 с в `wrangler.toml` |
+| `malformed Git blob SHA` при чтении | upstream путает SHA-256 blob id с SHA-1 (issue #4066) | опциональное проверяемое восстановление: commit → tree → blob, сверка SHA-256, официальный формат ответа |
+| Worker 500/1101 без объяснений | необработанные исключения, 204/304, гонки reader'ов | наружу ничего не вылетает: JSON 500 + `x-pounce-error` + редактированный `console.error`; ответы без тела для 204/205/304 |
+| Кривая переменная ломает все запросы | `wrangler deploy` удаляет plaintext-переменные из дашборда | переменные живут в `wrangler.toml [vars]`, ошибка конфига называет переменную |
+| Fallback молча не работает | — | `POUNCE_DIAG` добавляет `[pounce:fallback:<reason>]`: `ineligible`, `shape`, `content-shape`, `pattern`, `rest:<status>` |
+
+## Честные ограничения
+
+- PAT по-прежнему нужен и по-прежнему живёт в клиенте, а не в прокси.
+- Keep-alive держит соединение клиента; он не ускоряет GitHub, не снимает secondary rate limits и не спасает, если клиентский таймаут сам по себе меньше времени работы upstream.
+- Pounce — прокси, а не замена официальному GitHub MCP и не граница безопасности: работает с вашим токеном и вашими квотами.
+- Восстановление SHA-256 — read-only, опционально, для обычных файлов < 1 МиБ и до 16 сегментов пути; симлинки, сабмодули, отказ в доступе и несовпадение хеша возвращают исходную ошибку.
+- Ранний SSE применяется к аутентифицированным вызовам (есть `mcp-session-id`), кроме пути восстановления SHA-256; ответ `initialize` проходит без изменений.
+- OAuth discovery, legacy SSE с двумя эндпоинтами и офлайн-доступ не поддерживаются.
+
+## Настройки и остальное
+
+Все параметры опциональны; `wrangler.toml` уже включает `POUNCE_SHA256_FALLBACK = "1"` и `POUNCE_HEADER_TIMEOUT_MS = "300000"`. Полная таблица: [docs/SETUP.md](docs/SETUP.md).
+
+Безопасность: [SECURITY.md](SECURITY.md). Токены и тела запросов не пишутся в логи и хранилище; строки логов проходят редакцию; ответы с `Cache-Control: no-store`; observability включена в `wrangler.toml`, чтобы оператор видел вызовы и ошибки.
+
+Разработка: `npm test`, `npm run typecheck`, `npm run build`, `npm run test:worker`, `npm run bench`.
+
+История проверок: [docs/VALIDATION.md](docs/VALIDATION.md) · Заметки релизов: [docs/RELEASE_NOTES.md](docs/RELEASE_NOTES.md) · Изменения: [CHANGELOG.md](CHANGELOG.md) · Лицензия: [0BSD](LICENSE).
