@@ -10,7 +10,7 @@ const HEXDIGITS='0123456789abcdef';
 function toHex(bytes:Uint8Array){let out='';for(const b of bytes)out+=HEXDIGITS[b>>4]!+HEXDIGITS[b&15]!;return out;}
 type Call={id:string|number,owner:string,repo:string,path:string[],ref?:string,structured:boolean};
 export function candidate(x:unknown,headers:Headers):Call|undefined{
-  if(headers.has('x-mcp-lockdown')||headers.has('last-event-id'))return;
+  if(headers.has('x-mcp-lockdown'))return;
   if(!obj(x)||x.jsonrpc!=='2.0'||(typeof x.id!=='string'&&typeof x.id!=='number')||x.method!=='tools/call'||!obj(x.params)||x.params.name!=='get_file_contents'||!obj(x.params.arguments))return;
   const a=x.params.arguments;
   if(!name(a.owner)||!name(a.repo)||typeof a.path!=='string'||a.path.length>2048)return;
@@ -23,7 +23,7 @@ export function candidate(x:unknown,headers:Headers):Call|undefined{
 }
 function requireOK(ok:unknown):asserts ok {if(!ok)throw new Error('Unverified GitHub response');}
 async function boundedJSON(response:Response):Promise<Obj>{
-  if(response.status!==200||!response.body){void response.body?.cancel().catch(()=>{});throw new Error('GitHub REST request failed');}
+  if(response.status!==200||!response.body){const status=response.status;void response.body?.cancel().catch(()=>{});throw new Error('GitHub REST '+status);}
   const reader=response.body.getReader(), chunks:Uint8Array[]=[];let total=0;
   try{
     while(true){const {done,value}=await reader.read();if(done)break;total+=value.length;if(total>maxREST){void reader.cancel().catch(()=>{});throw new Error('GitHub REST response too large');}chunks.push(value);}
@@ -88,32 +88,76 @@ async function verifiedFile(call:Call,expected:string,fetcher:typeof fetch,autho
     return {isError:false,content:blocks,...(call.structured?{structuredContent:{content:blocks}}:{})};
   }finally{clearTimeout(timer);signal.removeEventListener('abort',cancel);}
 }
-async function repair(raw:string,call:Call,fetcher:typeof fetch,auth:string,signal:AbortSignal):Promise<string|undefined>{
+type Diag={reason?:string};
+async function repair(raw:string,call:Call,fetcher:typeof fetch,auth:string,signal:AbortSignal,diag:Diag):Promise<string|undefined>{
+  let x:unknown;
+  try{x=JSON.parse(raw);}catch{diag.reason='parse';return;}
+  if(!obj(x)||x.jsonrpc!=='2.0'||x.id!==call.id||Object.keys(x).some(k=>!['jsonrpc','id','result'].includes(k))||!obj(x.result)||x.result.isError!==true||Object.keys(x.result).some(k=>!['isError','content'].includes(k)&&!(k==='structuredContent'&&call.structured&&(x.result as Obj).structuredContent===null))||!Array.isArray(x.result.content)||x.result.content.length!==1){diag.reason='shape';return;}
+  const c:unknown=x.result.content[0];if(!obj(c)||c.type!=='text'||typeof c.text!=='string'||Object.keys(c).some(k=>!['type','text'].includes(k))){diag.reason='content-shape';return;}
+  const m=/^failed to inspect repository file: contents API returned malformed Git blob SHA "([a-fA-F0-9]{64})"$/.exec(c.text);if(!m){diag.reason='pattern';return;}
   try{
-    const x:unknown=JSON.parse(raw);
-    if(!obj(x)||x.jsonrpc!=='2.0'||x.id!==call.id||Object.keys(x).some(k=>!['jsonrpc','id','result'].includes(k))||!obj(x.result)||x.result.isError!==true||Object.keys(x.result).some(k=>!['isError','content'].includes(k)&&!(k==='structuredContent'&&call.structured&&(x.result as Obj).structuredContent===null))||!Array.isArray(x.result.content)||x.result.content.length!==1)return;
-    const c:unknown=x.result.content[0];if(!obj(c)||c.type!=='text'||typeof c.text!=='string'||Object.keys(c).some(k=>!['type','text'].includes(k)))return;
-    const m=/^failed to inspect repository file: contents API returned malformed Git blob SHA "([a-fA-F0-9]{64})"$/.exec(c.text);if(!m)return;
-    return JSON.stringify({...x,result:await verifiedFile(call,m[1]!,fetcher,auth,signal)});
+    const out=await verifiedFile(call,m[1]!,fetcher,auth,signal);
+    return JSON.stringify({...x,result:out});
+  }catch(e){diag.reason='rest:'+(e instanceof Error?e.message:String(e)).replace(/[^ -~]/g,'').slice(0,120);return;}
+}
+function annotate(raw:string,sse:boolean,note:string):string|undefined{
+  try{
+    if(!sse){
+      const x:unknown=JSON.parse(raw);
+      if(!obj(x)||!obj(x.result)||!Array.isArray(x.result.content))return;
+      const c:unknown=x.result.content[0];
+      if(!obj(c)||c.type!=='text'||typeof c.text!=='string'||!c.text.includes('malformed Git blob SHA'))return;
+      return JSON.stringify({...x,result:{...x.result,content:[{...c,text:c.text+'\n'+note}]}});
+    }
+    const lines=raw.match(/[^\r\n]*(?:\r\n|\n|\r|$)/g)?.filter(Boolean)??[];
+    let changed=false;
+    const out=lines.map(l=>{
+      if(!/^data(?::|\r|\n)/.test(l))return l;
+      const eol=l.match(/(?:\r\n|\n|\r)$/)?.[0]??'\n';
+      const body=l.replace(/\r?\n$|\r$/,'').replace(/^data:? ?/,'');
+      if(!body.includes('malformed Git blob SHA'))return l;
+      const marked=annotate(body,false,note);
+      if(marked===undefined)return l;
+      changed=true;return 'data: '+marked+eol;
+    });
+    return changed?out.join(''):undefined;
   }catch{return;}
 }
 // Only candidate tool responses are inspected. Oversized or unrecognized frames
 // pass through byte-for-byte; no buffering of the rest of the stream. The frame
 // buffer is allocated on demand so ordinary traffic pays no 512 KiB cost.
-export function repairStream(source:ReadableStream<Uint8Array>,sse:boolean,call:Call,fetcher:typeof fetch,auth:string,signal:AbortSignal){
+// With diagnose enabled, an eligible-but-unrepaired error gains a short
+// [pounce:fallback:<reason>] suffix so a deployment can be debugged end to end.
+export function repairStream(source:ReadableStream<Uint8Array>,sse:boolean,call:Call|undefined,fetcher:typeof fetch,auth:string,signal:AbortSignal,diagnose=false){
   let pending:Uint8Array|undefined,length=0,passthrough=false,repaired=false;
   let line=false,cr=false,afterBoundaryCR=false;
+  const diag:Diag={};
   async function transformFrame(frame:Uint8Array):Promise<Uint8Array>{
     if(repaired)return frame;
     try{
       const raw=new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(frame);
-      if(!sse){const result=await repair(raw,call,fetcher,auth,signal);if(result!==undefined){repaired=true;return enc.encode(result);}return frame;}
+      if(!call){
+        if(!diagnose)return frame;
+        const marked=annotate(raw,sse,'[pounce:fallback:ineligible]');
+        return marked===undefined?frame:enc.encode(marked);
+      }
+      if(!sse){
+        diag.reason=undefined;
+        const result=await repair(raw,call,fetcher,auth,signal,diag);
+        if(result!==undefined){repaired=true;return enc.encode(result);}
+        if(diagnose&&diag.reason){const marked=annotate(raw,false,'[pounce:fallback:'+diag.reason+']');if(marked!==undefined)return enc.encode(marked);}
+        return frame;
+      }
       // Preserve id/event/comments and their line endings; replace only data.
       const lines=raw.match(/[^\r\n]*(?:\r\n|\n|\r|$)/g)?.filter(Boolean)??[];
       const data=lines.filter(l=>/^data(?::|\r|\n)/.test(l));
       if(!data.length)return frame;
-      const result=await repair(data.map(l=>l.replace(/\r?\n$|\r$/,'').replace(/^data:? ?/,'')).join('\n'),call,fetcher,auth,signal);
-      if(result===undefined)return frame;
+      diag.reason=undefined;
+      const result=await repair(data.map(l=>l.replace(/\r?\n$|\r$/,'').replace(/^data:? ?/,'')).join('\n'),call,fetcher,auth,signal,diag);
+      if(result===undefined){
+        if(diagnose&&diag.reason){const marked=annotate(raw,true,'[pounce:fallback:'+diag.reason+']');if(marked!==undefined)return enc.encode(marked);}
+        return frame;
+      }
       repaired=true;let inserted=false;
       return enc.encode(lines.map(l=>{if(!/^data(?::|\r|\n)/.test(l))return l;if(inserted)return '';inserted=true;return 'data: '+result+(l.match(/(?:\r\n|\n|\r)$/)?.[0]??'\n');}).join(''));
     }catch{return frame;}

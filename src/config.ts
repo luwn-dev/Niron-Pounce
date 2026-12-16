@@ -23,7 +23,7 @@ export function config(env:Record<string,string|undefined>):Options {
     if(origin==='')origin=undefined;
   }
   if(origin){
-    // Tolerate a trailing slash, which is the most common misconfiguration.
+    // Tolerate a single trailing slash, which is the most common misconfiguration.
     origin=origin.replace(/\/+$/,'');
     let parsed:URL;
     try{parsed=new URL(origin);}catch{throw new Error('Invalid POUNCE_ALLOWED_ORIGIN');}
@@ -32,12 +32,15 @@ export function config(env:Record<string,string|undefined>):Options {
     if(!httpOnly||!bare||parsed.search!==''||parsed.hash!==''||parsed.origin!==origin)throw new Error('Invalid POUNCE_ALLOWED_ORIGIN');
     origin=parsed.origin;
   }
+  const sha256Fallback=flag('POUNCE_SHA256_FALLBACK',env.POUNCE_SHA256_FALLBACK,false);
+  const diagnose=flag('POUNCE_DIAG',env.POUNCE_DIAG,sha256Fallback);
   return {
     heartbeatMs:int('POUNCE_HEARTBEAT_MS',15000,0,120000),
     maxBodyBytes:int('POUNCE_MAX_BODY_BYTES',1048576,1024,16777216),
     headerTimeoutMs:int('POUNCE_HEADER_TIMEOUT_MS',60000,1000,300000),
     normalize:flag('POUNCE_NORMALIZE',env.POUNCE_NORMALIZE,true),
-    sha256Fallback:flag('POUNCE_SHA256_FALLBACK',env.POUNCE_SHA256_FALLBACK,false),
+    sha256Fallback,
+    diagnose,
     allowedOrigin:origin
   };
 }

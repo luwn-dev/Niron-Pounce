@@ -8,6 +8,7 @@ export interface Options {
   headerTimeoutMs?: number;
   normalize?: boolean;
   sha256Fallback?: boolean;
+  diagnose?: boolean;
   allowedOrigin?: string;
 }
 const reqHeaders=new Set(['authorization','accept','content-type','mcp-session-id','mcp-protocol-version','last-event-id','mcp-param-owner','mcp-param-repo','x-mcp-toolsets','x-mcp-tools','x-mcp-readonly','x-mcp-lockdown','x-mcp-insiders','user-agent']);
@@ -41,7 +42,7 @@ async function readLimited(request:Request, limit:number):Promise<Uint8Array<Arr
 // constructor for these statuses throws a TypeError inside the Worker.
 const bodiless=(status:number)=>status===204||status===205||status===304;
 export function createProxy(options:Options={}){
-  const {fetcher=fetch,heartbeatMs=15000,maxBodyBytes=1048576,headerTimeoutMs=60000,normalize=true,sha256Fallback=false,allowedOrigin}=options;
+  const {fetcher=fetch,heartbeatMs=15000,maxBodyBytes=1048576,headerTimeoutMs=60000,normalize=true,sha256Fallback=false,diagnose=false,allowedOrigin}=options;
   return async function proxy(request:Request):Promise<Response>{
     const url=new URL(request.url), method=request.method;
     const origin=request.headers.get('origin');
@@ -116,8 +117,9 @@ export function createProxy(options:Options={}){
     try{
       const type=outgoing.get('content-type')?.split(';')[0]?.trim().toLowerCase();
       const sse=type==='text/event-stream';
-      const source=readCall&&response.status===200&&(sse||type==='application/json')
-        ?repairStream(upstream,sse,readCall,fetcher,headers.get('authorization')!,abort.signal)
+      const inspect=sha256Fallback&&response.status===200&&(sse||type==='application/json');
+      const source=inspect
+        ?repairStream(upstream,sse,readCall,fetcher,headers.get('authorization')!,abort.signal,diagnose)
         :upstream;
       stream=sse?withHeartbeat(source,heartbeatMs):source;
     }catch{
