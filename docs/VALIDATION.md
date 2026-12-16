@@ -6,3 +6,5 @@
 - Wrangler dry-run build: 12.31 KiB / gzip 3.91 KiB (12,603 bytes in dist/index.js). Strict TypeScript check passed.
 - Workerd integration with mocked GitHub: health, header normalization, session ID, fragmented SSE, idle heartbeat. Run npm run build followed by npm run test:worker.
 - Review fixes: CR-only SSE separator heartbeat and HTTP 413 on chunked oversized local POST. npm audit reported zero known vulnerabilities at test time.
+
+- GitHub Actions: [Linux, Windows, macOS success on RC code](https://github.com/luwn-dev/Niron-Pounce/actions/runs/49824092010). Actual Chatbox/production deployment still unverified.
