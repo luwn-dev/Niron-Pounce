@@ -5,10 +5,10 @@ const obj=(x:unknown):x is Obj=>typeof x==='object'&&x!==null&&!Array.isArray(x)
 const hex=(x:unknown):x is string=>typeof x==='string'&&/^[a-f0-9]{64}$/i.test(x);
 const name=(x:unknown):x is string=>typeof x==='string'&&/^[A-Za-z0-9_.-]{1,100}$/.test(x)&&x!=='.'&&x!=='..';
 const enc=new TextEncoder();
-const maxFrame=512*1024, maxBlob=1024*1024, maxREST=4*1024*1024;
+const maxFrame=512*1024, maxBlob=1024*1024, maxREST=4*1024*1024, restTimeoutMs=15000;
 const HEXDIGITS='0123456789abcdef';
 function toHex(bytes:Uint8Array){let out='';for(const b of bytes)out+=HEXDIGITS[b>>4]!+HEXDIGITS[b&15]!;return out;}
-type Call={id:string|number,owner:string,repo:string,path:string[],ref?:string,structured:boolean};
+export type Call={id:string|number,owner:string,repo:string,path:string[],ref?:string,structured:boolean};
 export function candidate(x:unknown,headers:Headers):Call|undefined{
   if(headers.has('x-mcp-lockdown'))return;
   if(!obj(x)||x.jsonrpc!=='2.0'||(typeof x.id!=='string'&&typeof x.id!=='number')||x.method!=='tools/call'||!obj(x.params)||x.params.name!=='get_file_contents'||!obj(x.params.arguments))return;
@@ -35,7 +35,7 @@ async function verifiedFile(call:Call,expected:string,fetcher:typeof fetch,autho
   const abort=new AbortController();
   const cancel=()=>{try{abort.abort(signal.reason);}catch{}};
   if(signal.aborted)cancel();else signal.addEventListener('abort',cancel,{once:true});
-  const timer=setTimeout(()=>{try{abort.abort();}catch{}},15000);
+  const timer=setTimeout(()=>{try{abort.abort();}catch{}},restTimeoutMs);
   const base='https://api.github.com/repos/'+encodeURIComponent(call.owner)+'/'+encodeURIComponent(call.repo);
   const get=async(path:string)=>boundedJSON(await fetcher(base+path,{method:'GET',headers:{authorization,accept:'application/vnd.github+json','user-agent':'Niron-Pounce'},redirect:'manual',signal:abort.signal}));
   try{

@@ -1,4 +1,5 @@
 import {withHeartbeat} from './sse.ts';
+import type {Call} from './sha256.ts';
 import {candidate,repairStream} from './sha256.ts';
 export const UPSTREAM='https://api.githubcopilot.com/mcp/';
 export interface Options {
@@ -73,7 +74,7 @@ export function createProxy(options:Options={}){
     headers.set('accept-encoding','identity');
     if(!headers.has('accept')||headers.get('accept')==='*/*')headers.set('accept',method==='GET'?'text/event-stream':'application/json, text/event-stream');
     let body:Uint8Array<ArrayBuffer>|undefined;
-    let readCall:ReturnType<typeof candidate>;
+    let readCall:Call|undefined;
     if(method==='POST'){
       if(headers.get('content-type')?.split(';')[0]?.trim().toLowerCase()!=='application/json')return fail(415,'Expected application/json');
       try{body=await readLimited(request,maxBodyBytes);}catch(e){return fail(e instanceof LimitError?413:400,'Invalid or oversized request body');}
@@ -90,7 +91,8 @@ export function createProxy(options:Options={}){
         }
         if(sha256Fallback){
           readCall=candidate(parsed,request.headers);
-          if(readCall&&(['owner','repo'] as const).some(k=>headers.has('mcp-param-'+k)&&headers.get('mcp-param-'+k)!==readCall![k]))readCall=undefined;
+          const call=readCall;
+          if(call&&(['owner','repo'] as const).some(k=>headers.has('mcp-param-'+k)&&headers.get('mcp-param-'+k)!==call[k]))readCall=undefined;
         }
       }catch{return fail(400,'Invalid JSON');}
     }
