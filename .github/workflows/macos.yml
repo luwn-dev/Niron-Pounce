@@ -1,0 +1,19 @@
+name: macOS (manual)
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  tests:
+    runs-on: macos-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - name: Source tests (no devDependency install)
+        run: node --test --test-timeout=20000 tests/*.test.ts
+        timeout-minutes: 4

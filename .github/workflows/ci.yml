@@ -24,12 +24,8 @@ jobs:
       - run: npm run build
       - run: npm run test:worker
   portable:
-    name: tests (${{ matrix.os }})
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [windows-latest, macos-latest]
-    runs-on: ${{ matrix.os }}
+    name: tests (windows)
+    runs-on: windows-latest
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v6
@@ -39,8 +35,7 @@ jobs:
         with:
           node-version: 24
       # The test suite imports only node: builtins and the TypeScript sources
-      # (native type stripping), so no devDependency install (wrangler/workerd
-      # binaries) is needed on these runners; this is what used to hang.
+      # (native type stripping), so no devDependency install is needed here.
       - name: Source tests
-        run: npm test
+        run: node --test --test-timeout=20000 tests/*.test.ts
         timeout-minutes: 5
