@@ -2,26 +2,45 @@ name: CI
 on: [push, pull_request]
 permissions:
   contents: read
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
-  test:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
-        node: [24]
-    runs-on: ${{ matrix.os }}
+  full:
+    name: full (Linux)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
       - uses: actions/setup-node@v6
         with:
-          node-version: ${{ matrix.node }}
+          node-version: 24
       - run: npm install --package-lock-only --ignore-scripts --no-audit --no-fund
       - run: npm ci
       - run: npm test
       - run: npm run typecheck
       - run: npm run build
-        if: runner.os == 'Linux'
       - run: npm run test:worker
-        if: runner.os == 'Linux'
+  portable:
+    name: tests (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      # The test suite imports only node: builtins and the TypeScript sources
+      # (native type stripping), so no devDependency install (wrangler/workerd
+      # binaries) is needed on these runners; this is what used to hang.
+      - name: Source tests
+        run: npm test
+        timeout-minutes: 5
