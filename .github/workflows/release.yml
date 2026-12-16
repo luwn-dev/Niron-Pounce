@@ -1,6 +1,7 @@
 name: Release
 on:
   push:
+    branches: [main]
     tags: ['v*']
 permissions:
   contents: write
@@ -10,6 +11,7 @@ jobs:
     steps:
       - uses: actions/checkout@v6
         with:
+          fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-node@v6
         with:
@@ -20,11 +22,28 @@ jobs:
       - run: npm run typecheck
       - run: npm run build
       - run: npm run test:worker
+      - name: Resolve release tag
+        id: tag
+        run: |
+          if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
+            tag="${GITHUB_REF_NAME}"
+          else
+            version=$(sed -n 's/.*"version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' package.json | head -n1)
+            tag="v${version}"
+            if git rev-parse -q --verify "refs/tags/${tag}" >/dev/null; then
+              echo "Tag ${tag} already exists; nothing to release."
+              echo "skip=true" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          fi
+          echo "tag=${tag}" >> "$GITHUB_OUTPUT"
       - name: Publish GitHub release
+        if: steps.tag.outputs.skip != 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          version="${GITHUB_REF_NAME#v}"
+          tag="${{ steps.tag.outputs.tag }}"
+          version="${tag#v}"
           awk -v tag="$version" 'BEGIN{p=0} $0=="## " tag {p=1; next} /^## / {p=0} p' CHANGELOG.md > release-notes.md
           if ! grep -q '[^[:space:]]' release-notes.md; then printf 'See CHANGELOG.md for details.\n' > release-notes.md; fi
-          gh release create "$GITHUB_REF_NAME" --title "Niron-Pounce $GITHUB_REF_NAME" --notes-file release-notes.md
+          gh release create "$tag" --target "$GITHUB_SHA" --title "Niron-Pounce $tag" --notes-file release-notes.md --latest
