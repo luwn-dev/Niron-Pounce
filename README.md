@@ -6,7 +6,7 @@ A lightweight, self-hosted compatibility proxy for the official GitHub MCP serve
 
 `MCP client → Niron-Pounce → api.githubcopilot.com/mcp/`
 
-**Status: 1.0.0-rc.1.** Automated tests passed; live GitHub and Chatbox compatibility is not yet confirmed.
+**Status: 1.0.0-rc.2.** Automated tests passed; live GitHub and Chatbox compatibility is not yet confirmed.
 
 ## Quick start
 
@@ -24,7 +24,7 @@ No npm dependencies are needed for local execution. Localhost is accessible only
 **Dashboard (no terminal):**
 
 1. Sign in to [Cloudflare](https://dash.cloudflare.com/) → Workers & Pages → create a Worker → connect GitHub.
-2. Select this repository (or your fork) and its production branch (`main` after merging; `release/1.0.0-rc.1` for the candidate).
+2. Select this repository (or your fork) and its production branch (`main` after merging; `release/1.0.0-rc.2` for the candidate).
 3. Root directory: repository root. Build command: `npm ci`. Deploy command: `npm run deploy`.
 4. Deploy and copy your actual HTTPS Worker URL. Append `/mcp`, e.g. `https://niron-pounce.YOUR-SUBDOMAIN.workers.dev/mcp`.
 
@@ -54,13 +54,19 @@ Add a remote MCP server in the client:
 
 Optional header: `X-MCP-Readonly: true` for read-only GitHub tools. The PAT's permissions still apply. Use the actual token only in your trusted client's secure configuration; never put it in a URL, source code, issue, or public log.
 
+## SHA-256 repositories (GitHub MCP issue #4066)
+
+If file reads fail with `contents API returned malformed Git blob SHA`, enable the experimental compatibility fix on **your own** installation: set `POUNCE_SHA256_FALLBACK=1` in Worker runtime variables and redeploy, or set it in your local shell before launching. Reuse your existing URL and PAT. This is disabled by default; only enable when your deployment may use the official REST API with the client's PAT and does not rely on MCP-specific information-flow restrictions.
+
+Only the exact SHA-256 error for a normal file is recovered, using an immutable commit/tree lookup and verified Git blob hash. No writes, no symlink/submodule dereferencing, no arbitrary destinations, no fallback on access denial. Files below 1 MiB, up to 16 path segments. Read-only fallback does not fix unrelated SHA-256 write/ref-validation bugs upstream. Disable with `0`; remove once GitHub fixes [#4066](https://github.com/github/github-mcp-server/issues/4066).
+
 ## Security and scope
 
-- The only upstream is the fixed official GitHub HTTPS endpoint. Arbitrary destinations and redirects are blocked.
+- Only the fixed official GitHub MCP HTTPS endpoint and the opt-in read-only GitHub REST API are used. Arbitrary destinations and redirects are blocked.
 - The application does not persist or log PATs, session IDs or request bodies; responses use `Cache-Control: no-store`. The host/operator can still inspect traffic, so self-host and disable request/body logging.
 - Local mode listens on loopback only and checks Host. Unapproved browser Origins are rejected; request size is bounded. CORS is not authentication.
 - SSE heartbeat is inserted only at completed event boundaries, with backpressure and cancellation handling. MCP session/version/resume headers are forwarded. No automatic retries of calls.
-- GitHub authorizes and executes tools; Pounce does not bypass permission checks. A public Worker is reachable by others presenting their own PAT, so protect its access and quotas if needed.
+- GitHub authorizes tools and REST calls with the same PAT. The optional REST fallback is not equivalent to additional MCP server-side information-flow policies. A public Worker is reachable by others presenting their own PAT, so protect its access and quotas if needed.
 
 Pounce is not a replacement GitHub server. Heartbeat cannot prevent all client/upstream deadlines, network failures or session expiry. Normalization is experimental, not an official GitHub requirement. OAuth discovery, legacy dual-endpoint SSE and offline GitHub access are unsupported.
 
@@ -71,7 +77,7 @@ Pounce is not a replacement GitHub server. Heartbeat cannot prevent all client/u
 - 401/403: check your token, permissions and allowed Origin; 502: check upstream availability. If direct GitHub MCP works but Pounce fails, try disabling normalization (`POUNCE_NORMALIZE=0`).
 - Configuration variables and limits: [Setup guide](docs/SETUP.md).
 
-Verified on Linux, Windows and macOS CI: 20 automated tests; TypeScript check, Worker dry-run and mocked workerd integration on Linux. Worker bundle 12.31 KiB (3.91 KiB gzip); zero production dependencies. Mocked benchmark p95 0.139 ms (not network latency). Live acceptance remains outstanding.
+RC.1 was verified on Linux, Windows and macOS CI: 20 automated tests; TypeScript check, Worker dry-run and mocked workerd integration on Linux. Worker bundle 12.31 KiB (3.91 KiB gzip); zero production dependencies. Mocked benchmark p95 0.139 ms (not network latency). RC.2 adds SHA-256 regression tests; live Chatbox/Worker acceptance remains outstanding.
 
 ```sh
 npm ci

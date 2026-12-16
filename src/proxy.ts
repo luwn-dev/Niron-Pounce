@@ -1,4 +1,5 @@
 import {withHeartbeat} from './sse.ts';
+import {candidate,repairStream} from './sha256.ts';
 export const UPSTREAM='https://api.githubcopilot.com/mcp/';
 export interface Options {
   fetcher?: typeof fetch;
@@ -6,6 +7,7 @@ export interface Options {
   maxBodyBytes?: number;
   headerTimeoutMs?: number;
   normalize?: boolean;
+  sha256Fallback?: boolean;
   allowedOrigin?: string;
 }
 const reqHeaders=new Set(['authorization','accept','content-type','mcp-session-id','mcp-protocol-version','last-event-id','mcp-param-owner','mcp-param-repo','x-mcp-toolsets','x-mcp-tools','x-mcp-readonly','x-mcp-lockdown','x-mcp-insiders','user-agent']);
@@ -36,7 +38,7 @@ async function readLimited(request:Request, limit:number):Promise<Uint8Array<Arr
   return out;
 }
 export function createProxy(options:Options={}){
-  const {fetcher=fetch,heartbeatMs=15000,maxBodyBytes=1048576,headerTimeoutMs=60000,normalize=true,allowedOrigin}=options;
+  const {fetcher=fetch,heartbeatMs=15000,maxBodyBytes=1048576,headerTimeoutMs=60000,normalize=true,sha256Fallback=false,allowedOrigin}=options;
   return async function proxy(request:Request):Promise<Response>{
     const url=new URL(request.url), method=request.method;
     const origin=request.headers.get('origin');
@@ -67,12 +69,14 @@ export function createProxy(options:Options={}){
     headers.set('accept-encoding','identity');
     if(!headers.has('accept')||headers.get('accept')==='*/*')headers.set('accept',method==='GET'?'text/event-stream':'application/json, text/event-stream');
     let body:Uint8Array<ArrayBuffer>|undefined;
+    let readCall:ReturnType<typeof candidate>;
     if(method==='POST'){
       if(headers.get('content-type')?.split(';')[0]?.trim().toLowerCase()!=='application/json')return fail(415,'Expected application/json');
       try{body=await readLimited(request,maxBodyBytes);}catch(e){return fail(e instanceof LimitError?413:400,'Invalid or oversized request body');}
       try{
         const parsed:unknown=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(body));
         if(!jsonObject(parsed))return fail(400,'Expected a JSON-RPC object');
+
         if(normalize&&parsed.method==='tools/call'&&jsonObject(parsed.params)&&jsonObject(parsed.params.arguments)){
           for(const key of ['owner','repo']){
             const value=parsed.params.arguments[key];
@@ -80,6 +84,10 @@ export function createProxy(options:Options={}){
             if(typeof value!=='string'||!validName.test(value)||value==='.'||value==='..')return fail(400,'Invalid owner or repo');
             headers.set('mcp-param-'+key,value);
           }
+        }
+        if(sha256Fallback){
+          readCall=candidate(parsed,request.headers);
+          if(readCall&&(['owner','repo'] as const).some(k=>headers.has('mcp-param-'+k)&&headers.get('mcp-param-'+k)!==readCall![k]))readCall=undefined;
         }
       }catch{return fail(400,'Invalid JSON');}
     }
@@ -97,8 +105,10 @@ export function createProxy(options:Options={}){
     const outgoing=copyHeaders(response.headers,resHeaders);
     for(const [k,v]of cors)outgoing.set(k,v);
     if(!response.body){cleanup();return new Response(null,{status:response.status,headers:outgoing});}
-    const source=response.body;
-    const stream=outgoing.get('content-type')?.split(';')[0]?.trim().toLowerCase()==='text/event-stream'?withHeartbeat(source,heartbeatMs):source;
+    const type=outgoing.get('content-type')?.split(';')[0]?.trim().toLowerCase();
+    const sse=type==='text/event-stream';
+    const source=readCall&&response.status===200&&(sse||type==='application/json')?repairStream(response.body,sse,readCall,fetcher,headers.get('authorization')!,abort.signal):response.body;
+    const stream=sse?withHeartbeat(source,heartbeatMs):source;
     const reader=stream.getReader();
     let released=false,canceled=false;
     const release=()=>{cleanup();if(!released){released=true;reader.releaseLock();}};

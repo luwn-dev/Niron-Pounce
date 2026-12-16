@@ -13,6 +13,7 @@ All settings are optional. Set local environment variables before starting the p
 | POUNCE_MAX_BODY_BYTES | 1048576 | POST body size / Лимит тела POST (1024–16777216) |
 | POUNCE_HEADER_TIMEOUT_MS | 60000 | Upstream response headers timeout / Ожидание заголовков upstream (1000–300000) |
 | POUNCE_NORMALIZE | 1 | 0 disables routing header correction / 0 отключает коррекцию |
+| POUNCE_SHA256_FALLBACK | 0 | 1 enables verified read-only SHA-256 REST fallback, self-hosted opt-in only / 1 включает резервное чтение с проверкой SHA-256 |
 | POUNCE_ALLOWED_ORIGIN | unset | One exact HTTP(S) browser origin, without path or trailing slash / Один точный браузерный origin, без пути и завершающего слеша |
 
 Example (Windows CMD, the project directory):
@@ -48,3 +49,5 @@ Never expose the loopback HTTP server to the Internet or send a PAT over plainte
 Для автоматического деплоя также есть ручной GitHub Actions workflow Deploy Worker: настрой секреты CLOUDFLARE_API_TOKEN (с правами на деплой Worker) и CLOUDFLARE_ACCOUNT_ID в своем репозитории, затем запусти workflow. Эти значения относятся к Cloudflare — не к GitHub PAT. / The manual Deploy Worker workflow uses those Cloudflare deployment secrets only.
 
 Sources / Документация: [Cloudflare build configuration](https://developers.cloudflare.com/workers/ci-cd/builds/configuration/), [GitHub MCP remote server](https://github.com/github/github-mcp-server/blob/main/docs/remote-server.md), [MCP Streamable HTTP](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports).
+
+For SHA-256 compatibility, set `POUNCE_SHA256_FALLBACK=1` in Worker runtime variables and redeploy. On Windows CMD: `set POUNCE_SHA256_FALLBACK=1` then `start.bat`. On PowerShell: `$env:POUNCE_SHA256_FALLBACK="1"` then `.\start.bat`. On Linux/macOS: `POUNCE_SHA256_FALLBACK=1 sh start.sh`. See README for security scope.

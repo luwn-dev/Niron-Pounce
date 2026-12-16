@@ -8,3 +8,9 @@
 - Review fixes: CR-only SSE separator heartbeat and HTTP 413 on chunked oversized local POST. npm audit reported zero known vulnerabilities at test time.
 
 - GitHub Actions: [Linux, Windows, macOS success on RC code](https://github.com/luwn-dev/Niron-Pounce/actions/runs/49824092010). Actual Chatbox/production deployment still unverified.
+
+## RC.2 SHA-256 regression
+- 27 Node tests passed on Linux, strict TypeScript and Wrangler dry-run (23.90 KiB / gzip 7.00 KiB) passed.
+- Workerd integration also exercises the SHA-256 recovery with mocked GitHub MCP and REST responses.
+- Independently recomputed the Git SHA-256 of the existing Niron-Puppy README from its API-returned bytes; it matches the reported blob ID. The actual PAT/Chatbox/production Worker path still requires validation.
+- Recovery is explicitly opt-in and returns the original error for mismatched hashes, symlink/submodule entries, access errors and unrecognized replies.
