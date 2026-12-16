@@ -1,4 +1,6 @@
 # Changelog
+## 1.0.2
+- Code cleanup, no behaviour change: exported the `Call` type used in public signatures, replaced a non-null assertion in proxy.ts with a narrowed local, named the REST timeout constant, and replaced an `as never` cast in local.ts with a typed `node:stream/web` stream.
 ## 1.0.1
 - macOS removed from the push CI matrix (macOS runner jobs stalled for minutes); macOS is available on demand through the `macOS (manual)` workflow. Windows runs the source tests without installing devDependencies.
 - `npm test` bounds every test with `--test-timeout=20000`; every workflow job has `timeout-minutes`; a new push cancels the superseded run for the same ref.

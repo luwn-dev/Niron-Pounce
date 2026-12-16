@@ -3,6 +3,7 @@ import type {IncomingMessage} from 'node:http';
 import process from 'node:process';
 import {Readable} from 'node:stream';
 import {pipeline} from 'node:stream/promises';
+import type {ReadableStream as NodeReadableStream} from 'node:stream/web';
 import {pathToFileURL} from 'node:url';
 import {createProxy} from './proxy.ts';
 import {config} from './config.ts';
@@ -44,7 +45,7 @@ export function createLocalServer(handler:(r:Request)=>Promise<Response>){
       if(init.body&&!req.readableEnded)outgoing.connection='close';
       res.writeHead(response.status,outgoing);
       res.flushHeaders();
-      if(response.body)await pipeline(Readable.fromWeb(response.body as never),res,{signal:abort.signal});
+      if(response.body)await pipeline(Readable.fromWeb(response.body as unknown as NodeReadableStream<Uint8Array>),res,{signal:abort.signal});
       else res.end();
     }catch{
       if(!res.headersSent&&!res.destroyed){res.writeHead(502,{'connection':'close','cache-control':'no-store'});res.end('Proxy error');}
