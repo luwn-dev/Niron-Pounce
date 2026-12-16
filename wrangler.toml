@@ -3,7 +3,9 @@ main = "src/index.ts"
 compatibility_date = "2026-12-16"
 
 [observability]
-enabled = false
+# Turned on so the dashboard shows invocations, errors and console logs.
+# With it disabled every panel reads "No data" and outages cannot be diagnosed.
+enabled = true
 
 [vars]
 # Dashboard-defined plaintext variables are removed by `wrangler deploy`.

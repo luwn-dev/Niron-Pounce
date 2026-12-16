@@ -2,6 +2,7 @@ import {withHeartbeat} from './sse.ts';
 import type {Call} from './sha256.ts';
 import {candidate,repairStream} from './sha256.ts';
 export const UPSTREAM='https://api.githubcopilot.com/mcp/';
+export const VERSION='1.0.2';
 export interface Options {
   fetcher?: typeof fetch;
   heartbeatMs?: number;
@@ -58,7 +59,12 @@ export function createProxy(options:Options={}){
       return new Response(message,{status,headers:h});
     };
     if(origin&&origin!==allowedOrigin)return fail(403,'Origin not allowed');
-    if(url.pathname==='/health'&&method==='GET')return fail(200,'ok');
+    if(url.pathname==='/health'&&method==='GET')return fail(200,'ok',{
+      'x-pounce-version':VERSION,
+      'x-pounce-sha256-fallback':sha256Fallback?'1':'0',
+      'x-pounce-diagnose':diagnose?'1':'0',
+      'x-pounce-normalize':normalize?'1':'0'
+    });
     if(url.pathname!=='/mcp'&&url.pathname!=='/mcp/')return fail(404,'Not found');
     if(url.search)return fail(400,'Query parameters not supported');
     if(method==='OPTIONS'&&origin&&origin===allowedOrigin){
