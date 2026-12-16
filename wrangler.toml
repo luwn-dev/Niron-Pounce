@@ -1,5 +1,12 @@
 name = "niron-pounce"
 main = "src/index.ts"
 compatibility_date = "2026-12-16"
+
 [observability]
 enabled = false
+
+[vars]
+# Dashboard-defined plaintext variables are removed by `wrangler deploy`.
+# Keep the compatibility fallback in configuration so every CI deploy keeps it.
+# Set to "0" to disable the verified SHA-256 read recovery.
+POUNCE_SHA256_FALLBACK = "1"
