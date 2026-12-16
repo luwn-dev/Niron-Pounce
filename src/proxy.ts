@@ -37,6 +37,9 @@ async function readLimited(request:Request, limit:number):Promise<Uint8Array<Arr
   for(const bytes of chunks){out.set(bytes,offset);offset+=bytes.length;}
   return out;
 }
+// 204/205/304 responses must not carry a body: passing a stream to the Response
+// constructor for these statuses throws a TypeError inside the Worker.
+const bodiless=(status:number)=>status===204||status===205||status===304;
 export function createProxy(options:Options={}){
   const {fetcher=fetch,heartbeatMs=15000,maxBodyBytes=1048576,headerTimeoutMs=60000,normalize=true,sha256Fallback=false,allowedOrigin}=options;
   return async function proxy(request:Request):Promise<Response>{
@@ -76,7 +79,6 @@ export function createProxy(options:Options={}){
       try{
         const parsed:unknown=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(body));
         if(!jsonObject(parsed))return fail(400,'Expected a JSON-RPC object');
-
         if(normalize&&parsed.method==='tools/call'&&jsonObject(parsed.params)&&jsonObject(parsed.params.arguments)){
           for(const key of ['owner','repo']){
             const value=parsed.params.arguments[key];
@@ -92,32 +94,62 @@ export function createProxy(options:Options={}){
       }catch{return fail(400,'Invalid JSON');}
     }
     const abort=new AbortController();
-    const onAbort=()=>abort.abort(request.signal.reason);
+    const onAbort=()=>{try{abort.abort(request.signal.reason);}catch{}};
     if(request.signal.aborted)onAbort();
     else request.signal.addEventListener('abort',onAbort,{once:true});
     const cleanup=()=>request.signal.removeEventListener('abort',onAbort);
-    const timeout=setTimeout(()=>abort.abort(new Error('Upstream timeout')),headerTimeoutMs);
+    const timeout=setTimeout(()=>{try{abort.abort(new Error('Upstream timeout'));}catch{}},headerTimeoutMs);
     let response:Response;
     try{response=await fetcher(UPSTREAM,{method,headers,body,redirect:'manual',signal:abort.signal});}
-    catch{cleanup();return fail(502,'Upstream unavailable');}
-    finally{clearTimeout(timeout);}
+    catch{clearTimeout(timeout);cleanup();return fail(502,'Upstream unavailable');}
+    clearTimeout(timeout);
     if(response.status>=300&&response.status<400){void response.body?.cancel().catch(()=>{});cleanup();return fail(502,'Unexpected upstream redirect');}
     const outgoing=copyHeaders(response.headers,resHeaders);
     for(const [k,v]of cors)outgoing.set(k,v);
-    if(!response.body){cleanup();return new Response(null,{status:response.status,headers:outgoing});}
-    const type=outgoing.get('content-type')?.split(';')[0]?.trim().toLowerCase();
-    const sse=type==='text/event-stream';
-    const source=readCall&&response.status===200&&(sse||type==='application/json')?repairStream(response.body,sse,readCall,fetcher,headers.get('authorization')!,abort.signal):response.body;
-    const stream=sse?withHeartbeat(source,heartbeatMs):source;
+    if(!response.body||bodiless(response.status)){
+      void response.body?.cancel().catch(()=>{});
+      cleanup();
+      return new Response(null,{status:response.status,headers:outgoing});
+    }
+    const upstream=response.body;
+    let stream:ReadableStream<Uint8Array>;
+    try{
+      const type=outgoing.get('content-type')?.split(';')[0]?.trim().toLowerCase();
+      const sse=type==='text/event-stream';
+      const source=readCall&&response.status===200&&(sse||type==='application/json')
+        ?repairStream(upstream,sse,readCall,fetcher,headers.get('authorization')!,abort.signal)
+        :upstream;
+      stream=sse?withHeartbeat(source,heartbeatMs):source;
+    }catch{
+      // Never fall through to an uncaught Worker exception after upstream headers.
+      void upstream.cancel().catch(()=>{});
+      cleanup();
+      return fail(502,'Upstream stream unavailable');
+    }
     const reader=stream.getReader();
-    let released=false,canceled=false;
-    const release=()=>{cleanup();if(!released){released=true;reader.releaseLock();}};
+    let released=false,closed=false;
+    const release=()=>{cleanup();if(!released){released=true;try{reader.releaseLock();}catch{}}};
     const wrapped=new ReadableStream<Uint8Array>({
       async pull(c){
-        try{const r=await reader.read();if(canceled)return;if(r.done){release();c.close();}else c.enqueue(r.value);}
-        catch(e){if(!canceled){release();c.error(e);}}
+        if(closed)return;
+        let r:ReadableStreamReadResult<Uint8Array>;
+        try{r=await reader.read();}
+        catch(e){
+          if(closed)return;
+          closed=true;release();
+          try{c.error(e);}catch{}
+          return;
+        }
+        if(closed)return;
+        if(r.done){closed=true;release();try{c.close();}catch{};return;}
+        try{c.enqueue(r.value);}catch{closed=true;release();}
       },
-      async cancel(reason){canceled=true;cleanup();abort.abort(reason);try{await reader.cancel(reason);}finally{release();}}
+      async cancel(reason){
+        closed=true;cleanup();
+        try{abort.abort(reason);}catch{}
+        try{await reader.cancel(reason);}catch{}
+        release();
+      }
     },{highWaterMark:0});
     return new Response(wrapped,{status:response.status,headers:outgoing});
   };

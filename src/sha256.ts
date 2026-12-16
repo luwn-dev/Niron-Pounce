@@ -5,7 +5,9 @@ const obj=(x:unknown):x is Obj=>typeof x==='object'&&x!==null&&!Array.isArray(x)
 const hex=(x:unknown):x is string=>typeof x==='string'&&/^[a-f0-9]{64}$/i.test(x);
 const name=(x:unknown):x is string=>typeof x==='string'&&/^[A-Za-z0-9_.-]{1,100}$/.test(x)&&x!=='.'&&x!=='..';
 const enc=new TextEncoder();
-const maxFrame=64*1024, maxBlob=1024*1024, maxREST=4*1024*1024;
+const maxFrame=512*1024, maxBlob=1024*1024, maxREST=4*1024*1024;
+const HEXDIGITS='0123456789abcdef';
+function toHex(bytes:Uint8Array){let out='';for(const b of bytes)out+=HEXDIGITS[b>>4]!+HEXDIGITS[b&15]!;return out;}
 type Call={id:string|number,owner:string,repo:string,path:string[],ref?:string,structured:boolean};
 export function candidate(x:unknown,headers:Headers):Call|undefined{
   if(headers.has('x-mcp-lockdown')||headers.has('last-event-id'))return;
@@ -31,9 +33,9 @@ async function boundedJSON(response:Response):Promise<Obj>{
 }
 async function verifiedFile(call:Call,expected:string,fetcher:typeof fetch,authorization:string,signal:AbortSignal){
   const abort=new AbortController();
-  const cancel=()=>abort.abort(signal.reason);
+  const cancel=()=>{try{abort.abort(signal.reason);}catch{}};
   if(signal.aborted)cancel();else signal.addEventListener('abort',cancel,{once:true});
-  const timer=setTimeout(()=>abort.abort(),15000);
+  const timer=setTimeout(()=>{try{abort.abort();}catch{}},15000);
   const base='https://api.github.com/repos/'+encodeURIComponent(call.owner)+'/'+encodeURIComponent(call.repo);
   const get=async(path:string)=>boundedJSON(await fetcher(base+path,{method:'GET',headers:{authorization,accept:'application/vnd.github+json','user-agent':'Niron-Pounce'},redirect:'manual',signal:abort.signal}));
   try{
@@ -69,11 +71,11 @@ async function verifiedFile(call:Call,expected:string,fetcher:typeof fetch,autho
     requireOK(hex(blob.sha)&&blob.sha.toLowerCase()===expected.toLowerCase()&&blob.encoding==='base64'&&typeof blob.content==='string'&&typeof blob.size==='number'&&Number.isInteger(blob.size)&&blob.size>=0&&blob.size<maxBlob);
     const b64=blob.content.replace(/[\r\n]/g,'');
     requireOK(b64.length<=Math.ceil(maxBlob/3)*4&&b64.length%4===0&&/^[A-Za-z0-9+/]*={0,2}$/.test(b64));
-    const binary=atob(b64);requireOK(binary.length===blob.size&&btoa(binary)===b64);
+    const binary=atob(b64);requireOK(binary.length===blob.size);
     const prefix=enc.encode('blob '+binary.length+'\0'), data=new Uint8Array(prefix.length+binary.length);
     data.set(prefix);for(let i=0;i<binary.length;i++)data[prefix.length+i]=binary.charCodeAt(i);
-    const digest=new Uint8Array(await crypto.subtle.digest('SHA-256',data));
-    requireOK(Array.from(digest,b=>b.toString(16).padStart(2,'0')).join('')===expected.toLowerCase()&&!abort.signal.aborted);
+    const digest=toHex(new Uint8Array(await crypto.subtle.digest('SHA-256',data)));
+    requireOK(digest===expected.toLowerCase()&&!abort.signal.aborted);
     const uri='repo://'+call.owner+'/'+call.repo+'/sha/'+commit.sha+'/contents/'+call.path.map(encodeURIComponent).join('/');
     const content=data.subarray(prefix.length);
     let text:string|undefined;
@@ -96,9 +98,10 @@ async function repair(raw:string,call:Call,fetcher:typeof fetch,auth:string,sign
   }catch{return;}
 }
 // Only candidate tool responses are inspected. Oversized or unrecognized frames
-// pass through byte-for-byte; no buffering of the rest of the stream.
+// pass through byte-for-byte; no buffering of the rest of the stream. The frame
+// buffer is allocated on demand so ordinary traffic pays no 512 KiB cost.
 export function repairStream(source:ReadableStream<Uint8Array>,sse:boolean,call:Call,fetcher:typeof fetch,auth:string,signal:AbortSignal){
-  const pending=new Uint8Array(maxFrame);let length=0, passthrough=false, repaired=false;
+  let pending:Uint8Array|undefined,length=0,passthrough=false,repaired=false;
   let line=false,cr=false,afterBoundaryCR=false;
   async function transformFrame(frame:Uint8Array):Promise<Uint8Array>{
     if(repaired)return frame;
@@ -118,22 +121,24 @@ export function repairStream(source:ReadableStream<Uint8Array>,sse:boolean,call:
   return source.pipeThrough(new TransformStream<Uint8Array,Uint8Array>({
     async transform(chunk,controller){
       if(passthrough||repaired){controller.enqueue(chunk);return;}
+      if(!pending)pending=new Uint8Array(maxFrame);
+      const buf=pending;
       for(let i=0;i<chunk.length;i++){
-        if(length===maxFrame){controller.enqueue(pending.slice(0,length));controller.enqueue(chunk.subarray(i));passthrough=true;return;}
+        if(length===maxFrame){controller.enqueue(buf.slice(0,length));controller.enqueue(chunk.subarray(i));passthrough=true;return;}
         const byte=chunk[i]!;
         if(sse&&cr&&byte===10){
-          cr=false;if(afterBoundaryCR){afterBoundaryCR=false;controller.enqueue(chunk.subarray(i,i+1));}else pending[length++]=byte;
+          cr=false;if(afterBoundaryCR){afterBoundaryCR=false;controller.enqueue(chunk.subarray(i,i+1));}else buf[length++]=byte;
           continue;
         }
         cr=false;afterBoundaryCR=false;
-        pending[length++]=byte;
+        buf[length++]=byte;
         if(!sse)continue;
         if(byte===13||byte===10){
           cr=byte===13;const boundary=!line;line=false;
-          if(boundary){controller.enqueue(await transformFrame(pending.slice(0,length)));length=0;afterBoundaryCR=cr;if(repaired&&i+1<chunk.length){controller.enqueue(chunk.subarray(i+1));return;}}
+          if(boundary){controller.enqueue(await transformFrame(buf.slice(0,length)));length=0;afterBoundaryCR=cr;if(repaired&&i+1<chunk.length){controller.enqueue(chunk.subarray(i+1));return;}}
         }else line=true;
       }
     },
-    async flush(controller){if(length){const frame=pending.slice(0,length);controller.enqueue(sse?frame:await transformFrame(frame));}length=0;}
+    async flush(controller){if(length&&pending){const frame=pending.slice(0,length);controller.enqueue(sse?frame:await transformFrame(frame));}length=0;}
   }));
 }
