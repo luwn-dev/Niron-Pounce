@@ -51,3 +51,17 @@ Never expose the loopback HTTP server to the Internet or send a PAT over plainte
 Sources / Документация: [Cloudflare build configuration](https://developers.cloudflare.com/workers/ci-cd/builds/configuration/), [GitHub MCP remote server](https://github.com/github/github-mcp-server/blob/main/docs/remote-server.md), [MCP Streamable HTTP](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports).
 
 For SHA-256 compatibility, set `POUNCE_SHA256_FALLBACK=1` in Worker runtime variables and redeploy. On Windows CMD: `set POUNCE_SHA256_FALLBACK=1` then `start.bat`. On PowerShell: `$env:POUNCE_SHA256_FALLBACK="1"` then `.\start.bat`. On Linux/macOS: `POUNCE_SHA256_FALLBACK=1 sh start.sh`. See README for security scope.
+
+## SHA-256 writes
+
+Upstream `create_or_update_file` compares the supplied blob SHA against current Contents API metadata. It accepts a SHA-256 blob ID as returned by the API; do not use the commit SHA, ETag, a truncated SHA or a SHA computed over plain file bytes. In RC.3 the opt-in read recovery returns the official-style SHA status and structured content for protocol 2026-07-28.
+
+1. Read the file with `get_file_contents` on the exact branch (use `ref: refs/heads/BRANCH`). For an immutable commit read use `sha` instead of a 64-digit `ref` while upstream PR #4067 is pending.
+2. Pass the file's whole current 64-character blob SHA in `create_or_update_file.sha`, with the same path and branch. Send plain text content, not base64. New files omit SHA.
+3. For 409 or stale SHA, reread and reconcile your intended changes; never blindly overwrite or automatically repeat.
+4. `push_files` uses the Git Data API and a non-force ref update; useful for grouped, reviewed changes on an isolated branch. It does not provide the per-file expected-SHA safeguard of `create_or_update_file`. Do not use it to bypass conflicts, branch protection, symlink warnings or permissions.
+5. On 401/403 or ambiguous network/5xx outcome, stop and inspect permissions or check whether the intended commit landed. Pounce does not retry or reroute writes.
+
+По-русски: перед обновлением читай файл именно из целевой ветки, передавай весь blob SHA (64 символа), а не SHA коммита, и обычный текст. При конфликте перечитай файл и согласуй изменения; не подставляй чужой или устаревший SHA. Для группы проверенных изменений можно использовать `push_files` в отдельной ветке, но он не заменяет проверку SHA каждого файла. При неоднозначном исходе проверь историю, прежде чем повторять запись.
+
+References: [read bug #4066](https://github.com/github/github-mcp-server/issues/4066), [open upstream PR #4067](https://github.com/github/github-mcp-server/pull/4067), [historical write validation issue #2133 (fixed in #2134)](https://github.com/github/github-mcp-server/issues/2133), [GitHub Contents API](https://docs.github.com/en/rest/repos/contents#create-or-update-file-contents).

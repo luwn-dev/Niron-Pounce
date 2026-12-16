@@ -9,7 +9,7 @@ const root='https://api.github.com/repos/example/repo';
 const requestBody={jsonrpc:'2.0',id:7,method:'tools/call',params:{name:'get_file_contents',arguments:{owner:'example',repo:'repo',path:'README.md',ref:'refs/heads/main'}}};
 const failure={jsonrpc:'2.0',id:7,result:{isError:true,content:[{type:'text',text:`failed to inspect repository file: contents API returned malformed Git blob SHA "${sha}"`}]}};
 const json=(value:unknown)=>Response.json(value);
-function setup(opts:{sse?:boolean,crOnly?:boolean,mode?:string,content?:string,status?:number,disabled?:boolean,error?:unknown,request?:unknown,lockdown?:boolean}={}){
+function setup(opts:{sse?:boolean,crOnly?:boolean,mode?:string,content?:string,status?:number,disabled?:boolean,error?:unknown,request?:unknown,lockdown?:boolean,protocol?:string}={}){
  const urls:string[]=[];
  const original=opts.error??failure;
  const p=createProxy({sha256Fallback:!opts.disabled,fetcher:async(url,init)=>{
@@ -29,7 +29,7 @@ function setup(opts:{sse?:boolean,crOnly?:boolean,mode?:string,content?:string,s
    if(url===root+'/git/blobs/'+sha)return opts.status?new Response(null,{status:opts.status}):json({sha,encoding:'base64',size:6,content:opts.content??bytes.toString('base64')});
    throw Error('unexpected URL '+url);
  }});
- const run=()=>p(new Request('http://localhost/mcp',{method:'POST',headers:{authorization:'Bearer mock-only','content-type':'application/json',...(opts.lockdown?{'x-mcp-lockdown':'true'}:{})},body:JSON.stringify(opts.request??requestBody)}));
+ const run=()=>p(new Request('http://localhost/mcp',{method:'POST',headers:{authorization:'Bearer mock-only','content-type':'application/json',...(opts.protocol?{'mcp-protocol-version':opts.protocol}:{}),...(opts.lockdown?{'x-mcp-lockdown':'true'}:{})},body:JSON.stringify(opts.request??requestBody)}));
  return {run,urls};
 }
 test('repairs matching SHA-256 failure with verified file and same JSON-RPC id',async()=>{
@@ -71,4 +71,42 @@ test('successful upstream response, SHA-1 errors and traversal requests stay unc
  for(const options of [{error:good},{error:sha1},{request:{...requestBody,params:{...requestBody.params,arguments:{owner:'example',repo:'repo',path:'../README.md'}}}},{request:{...requestBody,params:{...requestBody.params,name:'create_or_update_file'}}}]){
    const {run,urls}=setup(options);assert.deepEqual(await (await run()).json(),options.error??failure);assert.equal(urls.length,1);
  }
+});
+
+test('verified read returns the upstream-compatible blob SHA for subsequent writes',async()=>{
+ const {run}=setup({protocol:'2026-07-28'});
+ const value=await (await run()).json() as any;
+ assert.match(value.result.content[0].text,new RegExp('^successfully downloaded text file \\(SHA: '+sha+'\\)'));
+ assert.deepEqual(value.result.structuredContent,{content:value.result.content});
+});
+test('legacy protocol keeps content-only verified response',async()=>{
+ const {run}=setup({protocol:'2025-11-25'});
+ const value=await (await run()).json() as any;
+ assert.equal(value.result.structuredContent,undefined);
+ assert.ok(value.result.content[0].text.includes(sha));
+});
+test('all write tools preserve exact 64-character SHA, body and upstream result',async()=>{
+ for(const method of ['create_or_update_file','push_files','delete_file']){
+   const payload=JSON.stringify({jsonrpc:'2.0',id:10,method:'tools/call',params:{name:method,arguments:{owner:'example',repo:'repo',branch:'work',path:'README.md',sha,content:'new content',message:'update',files:[{path:'README.md',content:'new content'}]}}});
+   for(const status of [200,403,409,422,503]){
+     const result=JSON.stringify({jsonrpc:'2.0',id:10,result:{isError:status!==200,content:[{type:'text',text:status===200?'written':failure.result.content[0]!.text}]}});
+     let calls=0;
+     const proxy=createProxy({sha256Fallback:true,fetcher:async(url,init)=>{
+       calls++;assert.equal(url,'https://api.githubcopilot.com/mcp/');assert.equal(init?.method,'POST');
+       assert.equal(new TextDecoder().decode(init?.body as Uint8Array),payload);
+       return new Response(result,{status,headers:{'content-type':'application/json'}});
+     }});
+     const response=await proxy(new Request('http://localhost/mcp',{method:'POST',headers:{authorization:'Bearer mock-only','content-type':'application/json'},body:payload}));
+     assert.equal(response.status,status);assert.equal(await response.text(),result);assert.equal(calls,1);
+   }
+ }
+});
+test('a modern structured null error can be repaired, nonempty structured metadata cannot',async()=>{
+ const nullable={...failure,result:{...failure.result,structuredContent:null}};
+ const fixed=setup({protocol:'2026-07-28',error:nullable});
+ const value=await (await fixed.run()).json() as any;assert.equal(value.result.isError,false);
+ assert.deepEqual(value.result.structuredContent,{content:value.result.content});
+ const protectedResult={...failure,result:{...failure.result,structuredContent:{policy:'opaque'}}};
+ const rejected=setup({protocol:'2026-07-28',error:protectedResult});
+ assert.deepEqual(await (await rejected.run()).json(),protectedResult);assert.equal(rejected.urls.length,1);
 });

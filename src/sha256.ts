@@ -6,7 +6,7 @@ const hex=(x:unknown):x is string=>typeof x==='string'&&/^[a-f0-9]{64}$/i.test(x
 const name=(x:unknown):x is string=>typeof x==='string'&&/^[A-Za-z0-9_.-]{1,100}$/.test(x)&&x!=='.'&&x!=='..';
 const enc=new TextEncoder();
 const maxFrame=64*1024, maxBlob=1024*1024, maxREST=4*1024*1024;
-type Call={id:string|number,owner:string,repo:string,path:string[],ref?:string};
+type Call={id:string|number,owner:string,repo:string,path:string[],ref?:string,structured:boolean};
 export function candidate(x:unknown,headers:Headers):Call|undefined{
   if(headers.has('x-mcp-lockdown')||headers.has('last-event-id'))return;
   if(!obj(x)||x.jsonrpc!=='2.0'||(typeof x.id!=='string'&&typeof x.id!=='number')||x.method!=='tools/call'||!obj(x.params)||x.params.name!=='get_file_contents'||!obj(x.params.arguments))return;
@@ -17,7 +17,7 @@ export function candidate(x:unknown,headers:Headers):Call|undefined{
   if(path.length>16||path.some(p=>!p||p==='.'||p==='..'||/[\\%\x00-\x1f\x7f]/.test(p)))return;
   if(a.sha!==undefined&&!hex(a.sha))return;
   if(a.ref!==undefined&&(typeof a.ref!=='string'||a.ref.length>512||!a.ref||/[\\%\x00-\x20\x7f]/.test(a.ref)||a.ref.split('/').some(p=>!p||p==='.'||p==='..')))return;
-  return {id:x.id,owner:a.owner,repo:a.repo,path,ref:(a.sha??a.ref) as string|undefined};
+  return {id:x.id,owner:a.owner,repo:a.repo,path,ref:(a.sha??a.ref) as string|undefined,structured:headers.get('mcp-protocol-version')==='2026-07-28'};
 }
 function requireOK(ok:unknown):asserts ok {if(!ok)throw new Error('Unverified GitHub response');}
 async function boundedJSON(response:Response):Promise<Obj>{
@@ -79,13 +79,17 @@ async function verifiedFile(call:Call,expected:string,fetcher:typeof fetch,autho
     let text:string|undefined;
     try{if(!content.some(x=>x<32&&x!==9&&x!==10&&x!==13))text=new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(content);}catch{/* binary */}
     const resource=text!==undefined?{uri,mimeType:'text/plain',text}:{uri,mimeType:'application/octet-stream',blob:b64};
-    return {isError:false,content:[{type:'text',text:'Pounce: verified SHA-256 file (SHA: '+expected+')'},{type:'resource',resource}]};
+    // Mirror the official success message so write clients can extract the
+    // current blob SHA, not the commit SHA from the resource URI.
+    const kind=content.length===0?'empty':text!==undefined?'text':'binary';
+    const blocks=[{type:'text',text:'successfully downloaded '+kind+' file (SHA: '+expected+') — verified by Pounce'},{type:'resource',resource}];
+    return {isError:false,content:blocks,...(call.structured?{structuredContent:{content:blocks}}:{})};
   }finally{clearTimeout(timer);signal.removeEventListener('abort',cancel);}
 }
 async function repair(raw:string,call:Call,fetcher:typeof fetch,auth:string,signal:AbortSignal):Promise<string|undefined>{
   try{
     const x:unknown=JSON.parse(raw);
-    if(!obj(x)||x.jsonrpc!=='2.0'||x.id!==call.id||Object.keys(x).some(k=>!['jsonrpc','id','result'].includes(k))||!obj(x.result)||x.result.isError!==true||Object.keys(x.result).some(k=>!['isError','content'].includes(k))||!Array.isArray(x.result.content)||x.result.content.length!==1)return;
+    if(!obj(x)||x.jsonrpc!=='2.0'||x.id!==call.id||Object.keys(x).some(k=>!['jsonrpc','id','result'].includes(k))||!obj(x.result)||x.result.isError!==true||Object.keys(x.result).some(k=>!['isError','content'].includes(k)&&!(k==='structuredContent'&&call.structured&&(x.result as Obj).structuredContent===null))||!Array.isArray(x.result.content)||x.result.content.length!==1)return;
     const c:unknown=x.result.content[0];if(!obj(c)||c.type!=='text'||typeof c.text!=='string'||Object.keys(c).some(k=>!['type','text'].includes(k)))return;
     const m=/^failed to inspect repository file: contents API returned malformed Git blob SHA "([a-fA-F0-9]{64})"$/.exec(c.text);if(!m)return;
     return JSON.stringify({...x,result:await verifiedFile(call,m[1]!,fetcher,auth,signal)});

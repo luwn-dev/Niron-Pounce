@@ -6,7 +6,7 @@ A lightweight, self-hosted compatibility proxy for the official GitHub MCP serve
 
 `MCP client → Niron-Pounce → api.githubcopilot.com/mcp/`
 
-**Status: 1.0.0-rc.2.** Automated tests passed; live GitHub and Chatbox compatibility is not yet confirmed.
+**Status: 1.0.0-rc.3.** Automated tests and a live GitHub REST write probe passed; end-to-end Chatbox/hosted MCP compatibility is not yet confirmed.
 
 ## Quick start
 
@@ -24,7 +24,7 @@ No npm dependencies are needed for local execution. Localhost is accessible only
 **Dashboard (no terminal):**
 
 1. Sign in to [Cloudflare](https://dash.cloudflare.com/) → Workers & Pages → create a Worker → connect GitHub.
-2. Select this repository (or your fork) and its production branch (`main` after merging; `release/1.0.0-rc.2` for the candidate).
+2. Select this repository (or your fork) and its production branch (`main`).
 3. Root directory: repository root. Build command: `npm ci`. Deploy command: `npm run deploy`.
 4. Deploy and copy your actual HTTPS Worker URL. Append `/mcp`, e.g. `https://niron-pounce.YOUR-SUBDOMAIN.workers.dev/mcp`.
 
@@ -58,7 +58,7 @@ Optional header: `X-MCP-Readonly: true` for read-only GitHub tools. The PAT's pe
 
 If file reads fail with `contents API returned malformed Git blob SHA`, enable the experimental compatibility fix on **your own** installation: set `POUNCE_SHA256_FALLBACK=1` in Worker runtime variables and redeploy, or set it in your local shell before launching. Reuse your existing URL and PAT. This is disabled by default; only enable when your deployment may use the official REST API with the client's PAT and does not rely on MCP-specific information-flow restrictions.
 
-Only the exact SHA-256 error for a normal file is recovered, using an immutable commit/tree lookup and verified Git blob hash. No writes, no symlink/submodule dereferencing, no arbitrary destinations, no fallback on access denial. Files below 1 MiB, up to 16 path segments. Read-only fallback does not fix unrelated SHA-256 write/ref-validation bugs upstream. Disable with `0`; remove once GitHub fixes [#4066](https://github.com/github/github-mcp-server/issues/4066).
+Only the exact SHA-256 error for a normal file is recovered, using an immutable commit/tree lookup and verified Git blob hash. No writes, no symlink/submodule dereferencing, no arbitrary destinations, no fallback on access denial. Files below 1 MiB, up to 16 path segments. The recovery is read-only; existing write tools still use the official MCP endpoint and its authorization checks. See [SHA-256 write troubleshooting](docs/SETUP.md#sha-256-writes). Disable with `0`; remove once GitHub fixes [#4066](https://github.com/github/github-mcp-server/issues/4066).
 
 ## Security and scope
 
@@ -77,7 +77,7 @@ Pounce is not a replacement GitHub server. Heartbeat cannot prevent all client/u
 - 401/403: check your token, permissions and allowed Origin; 502: check upstream availability. If direct GitHub MCP works but Pounce fails, try disabling normalization (`POUNCE_NORMALIZE=0`).
 - Configuration variables and limits: [Setup guide](docs/SETUP.md).
 
-RC.1 was verified on Linux, Windows and macOS CI: 20 automated tests; TypeScript check, Worker dry-run and mocked workerd integration on Linux. Worker bundle 12.31 KiB (3.91 KiB gzip); zero production dependencies. Mocked benchmark p95 0.139 ms (not network latency). RC.2 adds SHA-256 regression tests; live Chatbox/Worker acceptance remains outstanding.
+RC.1 was verified on Linux, Windows and macOS CI: 20 automated tests; TypeScript check, Worker dry-run and mocked workerd integration on Linux. Worker bundle 12.31 KiB (3.91 KiB gzip); zero production dependencies. Mocked benchmark p95 0.139 ms (not network latency). RC.2/RC.3 add SHA-256 regression tests; live Chatbox/Worker acceptance remains outstanding.
 
 ```sh
 npm ci
