@@ -10,13 +10,13 @@
 ## RC.2 SHA-256 regression
 - 27 Node tests passed on Linux, strict TypeScript and Wrangler dry-run (23.90 KiB / gzip 7.00 KiB) passed.
 - Workerd integration also exercises the SHA-256 recovery with mocked GitHub MCP and REST responses.
-- Independently recomputed the Git SHA-256 of the existing Niron-Puppy README from its API-returned bytes; it matches the reported blob ID.
+- Independently recomputed the Git SHA-256 of the existing Niron-Puppy README from its API-returned bytes; it matches the reported blob ID. The actual PAT/Chatbox/production Worker path was validated later, see 1.0.0 below.
 - Recovery is explicitly opt-in and returns the original error for mismatched hashes, symlink/submodule entries, access errors and unrecognized replies.
 
 ## RC.3 write compatibility investigation (2026-12-16)
 
 - Live GitHub Contents API via the repository connector on disposable branch [test/sha256-write-20261216](https://github.com/luwn-dev/Niron-Pounce/tree/test/sha256-write-20261216): created a temporary probe file, read its 64-character blob SHA, updated using that SHA, read and verified new content, attempted an update using the old SHA (409, file unchanged), deleted the probe using its current SHA (404 on subsequent read). No target project files or main were modified during the probe; the test branch is retained for audit. Its final tree hash equals the original base tree.
-- Creation commit `7f13d3115beafd864eb7a5836b1e098a45a92087c0127669d7e0680e664a713b`; update `dd83946b586d23d3736f7520bb5ca9099b8731d0ec0f7663435ae72be34fb2c3`; cleanup `1ec08f1dcedd8c8f5903dcf38fb986a1461ff5bf118ee920f7c7be34fb2c3`.
+- Creation commit `7f13d3115beafd864eb7a5836b1e098a45a92087c0127669d7e0680e664a713b`; update `dd83946b586d23d3736f7520bb5ca9099b8731d0ec0f7663435ae72be34fb2c3`; cleanup `1ec08f1dcedd8c8f5903dcf38fb986a1461ff5bf118ee920f7c7be634be29ba0`.
 - Current upstream source validates existing-file writes by exact blob SHA comparison; no SHA-1-only validation there. Known #2133 was fixed in #2134. The open SHA-256 fix #4067 concerns reads/ref handling.
 - Regression tests: modern/legacy recovered read output, exact write requests including SHA-256, unchanged error/status responses and no write retry/REST recovery. This proves Pounce behavior with mocks; the live test was direct REST via connector, not Chatbox with a user PAT.
 
