@@ -53,7 +53,7 @@ export function createProxy(options:Options={}){
       cors.set('access-control-allow-origin',origin);
       cors.set('access-control-expose-headers','Mcp-Session-Id, Mcp-Protocol-Version, Retry-After, WWW-Authenticate');
     }
-    const fail=(status:number,message:string,extra?:Record<string,string>) => {
+    const fail=(status:number,message:string,extra?:Record<string,string>)=>{
       const h=new Headers(cors);h.set('content-type','text/plain; charset=utf-8');
       if(extra)for(const[k,v]of Object.entries(extra))h.set(k,v);
       return new Response(message,{status,headers:h});
@@ -77,6 +77,7 @@ export function createProxy(options:Options={}){
     if(!['GET','POST','DELETE'].includes(method))return fail(405,'Method not allowed',{allow:'GET, POST, DELETE'});
     const headers=copyHeaders(request.headers,reqHeaders);
     if(!/^Bearer [A-Za-z0-9._~+\/=-]+$/i.test(headers.get('authorization')??''))return fail(401,'Bearer token required');
+    const wantsSse=(request.headers.get('accept')??'').includes('text/event-stream');
     headers.set('accept-encoding','identity');
     if(!headers.has('accept')||headers.get('accept')==='*/*')headers.set('accept',method==='GET'?'text/event-stream':'application/json, text/event-stream');
     let body:Uint8Array<ArrayBuffer>|undefined;
@@ -108,13 +109,11 @@ export function createProxy(options:Options={}){
     else request.signal.addEventListener('abort',onAbort,{once:true});
     const cleanup=()=>request.signal.removeEventListener('abort',onAbort);
     const timeout=setTimeout(()=>{try{abort.abort(new Error('Upstream timeout'));}catch{}},headerTimeoutMs);
-    // Early SSE keep-alive (1.0.3): an authenticated POST call (session already
-    // exists, not the SHA-256 repair path) gets its 200 text/event-stream
-    // response immediately. Comments (: keep-alive) are emitted while upstream
-    // is still working; the upstream SSE stream or a JSON body (wrapped as one
-    // data frame) is then forwarded into the same stream. This is what keeps
-    // clients from timing out during long push_files calls.
-    if(method==='POST'&&heartbeatMs>0&&request.headers.has('mcp-session-id')&&!readCall){
+    // Early SSE keep-alive (1.0.3): only when the client asked for SSE (Accept
+    // contains text/event-stream), an mcp-session-id header is present, and the
+    // call is not the SHA-256 repair path. Requests without an SSE Accept keep
+    // the plain JSON forwarding path unchanged.
+    if(method==='POST'&&wantsSse&&heartbeatMs>0&&request.headers.has('mcp-session-id')&&!readCall){
       const pending=fetcher(UPSTREAM,{method,headers,body,redirect:'manual',signal:abort.signal});
       let settled:Response|undefined;
       let failed=false;
