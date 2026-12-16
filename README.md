@@ -31,7 +31,7 @@ Pounce passes MCP session/version/resume headers through and does not retry muta
 Configure via local process environment or Worker vars. No credentials in configuration.
 
 ## Limitations
-Heartbeat is an SSE comment only, injected after complete events while the client reads. It cannot prevent client-level deadlines, timeouts before upstream response headers, GitHub session expiry, or network interruptions. No legacy dual-endpoint SSE, OAuth discovery/broker, offline GitHub access or generic forward proxy. GitHub remains responsible for authorization and execution.
+Heartbeat is an SSE comment only, injected after complete events while the client reads. Initial SSE BOM may be removed, and CR-only boundaries may gain an LF; event semantics are preserved. It cannot prevent client-level deadlines, timeouts before upstream response headers, GitHub session expiry, or network interruptions. No legacy dual-endpoint SSE, OAuth discovery/broker, offline GitHub access or generic forward proxy. GitHub remains responsible for authorization and execution.
 
 ## Development
 `npm test`, `npm run bench`. See [validation](docs/VALIDATION.md). Local and Cloudflare adapters share the same core. No production dependencies.
