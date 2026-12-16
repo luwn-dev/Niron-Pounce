@@ -9,6 +9,8 @@ enabled = true
 
 [vars]
 # Dashboard-defined plaintext variables are removed by `wrangler deploy`.
-# Keep the compatibility fallback in configuration so every CI deploy keeps it.
-# Set to "0" to disable the verified SHA-256 read recovery.
 POUNCE_SHA256_FALLBACK = "1"
+# Long upstream calls (push_files does blob/tree/commit/ref as separate REST
+# calls) can exceed the old 60 s header timeout and be aborted by the proxy
+# before the client's own timeout; allow up to 5 minutes.
+POUNCE_HEADER_TIMEOUT_MS = "300000"
