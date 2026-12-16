@@ -1,0 +1,5 @@
+name = "niron-pounce"
+main = "src/index.ts"
+compatibility_date = "2026-12-16"
+[observability]
+enabled = false

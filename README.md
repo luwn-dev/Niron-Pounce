@@ -1,2 +1,85 @@
 # Niron-Pounce
-Proxy worker
+
+[![CI](https://github.com/luwn-dev/Niron-Pounce/actions/workflows/ci.yml/badge.svg)](https://github.com/luwn-dev/Niron-Pounce/actions/workflows/ci.yml) · [Русский](README.ru.md) · [0BSD](LICENSE)
+
+A lightweight, self-hosted compatibility proxy for the official GitHub MCP server. It fixes repository routing headers (experimental) and inserts safe SSE keep-alive comments during idle periods.
+
+`MCP client → Niron-Pounce → api.githubcopilot.com/mcp/`
+
+**Status: 1.0.0-rc.1.** Automated tests passed; live GitHub and Chatbox compatibility is not yet confirmed.
+
+## Quick start
+
+### 1. Local — Windows, Linux, macOS
+
+1. Install [Node.js 24 LTS](https://nodejs.org/en/download) (minimum 22.18).
+2. Download or clone this repository and extract it if needed.
+3. Windows: double-click `start.bat`. Linux/macOS: run `sh start.sh`. Alternatively, run `npm start` in the project directory.
+4. Keep the process running. The MCP endpoint is `http://127.0.0.1:8787/mcp`.
+
+No npm dependencies are needed for local execution. Localhost is accessible only on the same computer; for a phone, use Cloudflare.
+
+### 2. Cloudflare Workers — recommended for Android
+
+**Dashboard (no terminal):**
+
+1. Sign in to [Cloudflare](https://dash.cloudflare.com/) → Workers & Pages → create a Worker → connect GitHub.
+2. Select this repository (or your fork) and its production branch (`main` after merging; `release/1.0.0-rc.1` for the candidate).
+3. Root directory: repository root. Build command: `npm ci`. Deploy command: `npm run deploy`.
+4. Deploy and copy your actual HTTPS Worker URL. Append `/mcp`, e.g. `https://niron-pounce.YOUR-SUBDOMAIN.workers.dev/mcp`.
+
+Alternatively, from the project directory:
+
+```sh
+npm ci
+npx wrangler login
+npm run deploy
+```
+
+Deploy to your own account. No GitHub PAT is required in Worker settings. Cloudflare plan limits apply.
+
+### 3. Connect an MCP client (e.g. Chatbox)
+
+Create a [fine-grained GitHub PAT](https://github.com/settings/personal-access-tokens/new) with an expiry, access to the repositories you need, and the minimum permissions for your tools (e.g. Contents: read-only for file reads).
+
+Add a remote MCP server in the client:
+
+| Field | Value |
+|---|---|
+| Name | Niron-Pounce |
+| Transport | Streamable HTTP (not legacy SSE) |
+| URL | Local or deployed URL ending in `/mcp` |
+| Header name | `Authorization` |
+| Header value | `Bearer YOUR_PAT` |
+
+Optional header: `X-MCP-Readonly: true` for read-only GitHub tools. The PAT's permissions still apply. Use the actual token only in your trusted client's secure configuration; never put it in a URL, source code, issue, or public log.
+
+## Security and scope
+
+- The only upstream is the fixed official GitHub HTTPS endpoint. Arbitrary destinations and redirects are blocked.
+- The application does not persist or log PATs, session IDs or request bodies; responses use `Cache-Control: no-store`. The host/operator can still inspect traffic, so self-host and disable request/body logging.
+- Local mode listens on loopback only and checks Host. Unapproved browser Origins are rejected; request size is bounded. CORS is not authentication.
+- SSE heartbeat is inserted only at completed event boundaries, with backpressure and cancellation handling. MCP session/version/resume headers are forwarded. No automatic retries of calls.
+- GitHub authorizes and executes tools; Pounce does not bypass permission checks. A public Worker is reachable by others presenting their own PAT, so protect its access and quotas if needed.
+
+Pounce is not a replacement GitHub server. Heartbeat cannot prevent all client/upstream deadlines, network failures or session expiry. Normalization is experimental, not an official GitHub requirement. OAuth discovery, legacy dual-endpoint SSE and offline GitHub access are unsupported.
+
+## Checks and troubleshooting
+
+- Open `/health` on your deployed host: expected HTTP 200 / `ok`. This checks the proxy only.
+- An unauthenticated request to `/mcp` should return 401. With your PAT, initialize the connection, list tools and try reading a README in a permitted repository.
+- 401/403: check your token, permissions and allowed Origin; 502: check upstream availability. If direct GitHub MCP works but Pounce fails, try disabling normalization (`POUNCE_NORMALIZE=0`).
+- Configuration variables and limits: [Setup guide](docs/SETUP.md).
+
+Verified on Linux, Windows and macOS CI: 20 automated tests; TypeScript check, Worker dry-run and mocked workerd integration on Linux. Worker bundle 12.31 KiB (3.91 KiB gzip); zero production dependencies. Mocked benchmark p95 0.139 ms (not network latency). Live acceptance remains outstanding.
+
+```sh
+npm ci
+npm test
+npm run typecheck
+npm run build
+npm run test:worker
+npm run bench
+```
+
+[Validation details](docs/VALIDATION.md) · [Security policy](SECURITY.md) · [Niron-SDO](https://github.com/luwn-dev/Niron-SDO) · [Niron-Genesis](https://github.com/luwn-dev/Niron-Genesis)
