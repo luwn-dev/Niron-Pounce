@@ -1,4 +1,12 @@
 # Changelog
+## 1.0.0
+- First stable release: GitHub MCP compatibility proxy for local Node and Cloudflare Workers.
+- Verified end to end against the hosted GitHub MCP endpoint through the Cloudflare Worker and an MCP client: initialize, tool list, directory listings and SHA-256 file reads through the opt-in recovery.
+- Worker hardening: no exception escapes the fetch handler (JSON 500 with `x-pounce-error: config|internal` plus a `console.error` line), null-body responses for 204/205/304, exception-safe stream release/enqueue/close, header timeout cleared on every path, stream setup failures cancel the upstream.
+- Configuration: trimmed values, empty bindings treated as unset, trailing slash tolerated in POUNCE_ALLOWED_ORIGIN, new POUNCE_DIAG flag (defaults to the SHA-256 fallback value).
+- SHA-256 fallback: lazily allocated frame buffer, 512 KiB frame cap, hex-table digest, HTTP status in REST errors, `[pounce:fallback:<reason>]` diagnostics (ineligible, shape, content-shape, pattern, rest:<status>), last-event-id veto removed for POST.
+- Deployment: `POUNCE_SHA256_FALLBACK = "1"` declared in `wrangler.toml`; plaintext variables created in the Cloudflare dashboard are removed by `wrangler deploy`, so they must live in configuration.
+- CI: lockfile refresh step before `npm ci`; new tag-triggered release workflow.
 ## 1.0.0-rc.3
 - Make verified SHA-256 read responses compatible with the official blob-SHA status and modern structured content for safe subsequent writes.
 - Preserve write requests, SHA values, errors and no-retry behavior; verify actual SHA-256 create/update/conflict/delete via a disposable GitHub branch.
