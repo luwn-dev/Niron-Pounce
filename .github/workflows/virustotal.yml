@@ -1,0 +1,145 @@
+name: VirusTotal
+
+on:
+  workflow_run:
+    workflows: ["Release"]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to check (defaults to the current package.json version)
+        required: false
+        type: string
+
+permissions:
+  contents: write
+  actions: read
+
+concurrency:
+  group: virustotal-${{ github.event.workflow_run.head_branch || github.event.inputs.tag || github.run_id }}
+  cancel-in-progress: false
+
+jobs:
+  check:
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Resolve release tag
+        id: tag
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ -n "${{ github.event.inputs.tag }}" ]; then
+            tag="${{ github.event.inputs.tag }}"
+          elif [[ "${{ github.event.workflow_run.head_branch }}" == v* ]]; then
+            tag="${{ github.event.workflow_run.head_branch }}"
+          else
+            version=$(sed -n 's/.*"version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' package.json | head -n1)
+            tag="v${version}"
+          fi
+          if ! git rev-parse -q --verify "refs/tags/${tag}" >/dev/null; then
+            echo "Tag ${tag} not found; nothing to check."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if ! gh release view "$tag" >/dev/null 2>&1; then
+            echo "Release ${tag} not found; nothing to check."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [ "${{ github.event_name }}" = "workflow_run" ]; then
+            updated=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$tag" --jq .updated_at)
+            updated_ts=$(date -u -d "$updated" +%s)
+            now_ts=$(date -u +%s)
+            if [ $((now_ts - updated_ts)) -gt 900 ]; then
+              echo "Release ${tag} was not updated recently; skipping."
+              echo "skip=true" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          fi
+          echo "tag=${tag}" >> "$GITHUB_OUTPUT"
+      - name: Build release archive
+        id: archive
+        if: steps.tag.outputs.skip != 'true'
+        run: |
+          tag="${{ steps.tag.outputs.tag }}"
+          version="${tag#v}"
+          zip="niron-pounce-${version}.zip"
+          git archive --format=zip --prefix="niron-pounce-${version}/" -o "$zip" "$tag"
+          sha=$(sha256sum "$zip" | cut -d' ' -f1)
+          echo "zip=${zip}" >> "$GITHUB_OUTPUT"
+          echo "sha=${sha}" >> "$GITHUB_OUTPUT"
+          echo "Archive: ${zip}"
+          echo "SHA-256: ${sha}"
+      - name: Check VirusTotal
+        if: steps.tag.outputs.skip != 'true'
+        env:
+          VIRUSTOTAL_API_KEY: ${{ secrets.VIRUSTOTAL_API_KEY }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if [ -z "$VIRUSTOTAL_API_KEY" ]; then
+            echo "::error::VIRUSTOTAL_API_KEY repository secret is not configured. Add a VirusTotal API v3 key to enable the release check."
+            exit 1
+          fi
+          tag="${{ steps.tag.outputs.tag }}"
+          zip="${{ steps.archive.outputs.zip }}"
+          sha="${{ steps.archive.outputs.sha }}"
+          api="https://www.virustotal.com/api/v3"
+          report=$(curl -sS -w '\n%{http_code}' -H "x-apikey: $VIRUSTOTAL_API_KEY" "$api/files/$sha")
+          code=$(printf '%s\n' "$report" | tail -n1)
+          body=$(printf '%s\n' "$report" | sed '$d')
+          if [ "$code" = "404" ]; then
+            echo "File is not known to VirusTotal; uploading ${zip}..."
+            upload=$(curl -sS -X POST -H "x-apikey: $VIRUSTOTAL_API_KEY" -F "file=@${zip}" "$api/files")
+            analysis=$(printf '%s' "$upload" | jq -r '.data.id // empty')
+            if [ -z "$analysis" ]; then
+              echo "::error::VirusTotal upload failed: $upload"
+              exit 1
+            fi
+            status=""
+            for i in $(seq 1 45); do
+              analysis_body=$(curl -sS -H "x-apikey: $VIRUSTOTAL_API_KEY" "$api/analyses/$analysis")
+              status=$(printf '%s' "$analysis_body" | jq -r '.data.attributes.status // empty')
+              if [ "$status" = "completed" ]; then break; fi
+              if [ "$status" = "failed" ]; then
+                echo "::error::VirusTotal analysis failed"
+                exit 1
+              fi
+              sleep 20
+            done
+            if [ "$status" != "completed" ]; then
+              echo "::error::VirusTotal analysis timed out"
+              exit 1
+            fi
+            body=$(curl -sS -H "x-apikey: $VIRUSTOTAL_API_KEY" "$api/files/$sha")
+          elif [ "$code" != "200" ]; then
+            echo "::error::VirusTotal API error HTTP ${code}: ${body}"
+            exit 1
+          fi
+          malicious=$(printf '%s' "$body" | jq -r '.data.attributes.last_analysis_stats.malicious // 0')
+          suspicious=$(printf '%s' "$body" | jq -r '.data.attributes.last_analysis_stats.suspicious // 0')
+          undetected=$(printf '%s' "$body" | jq -r '.data.attributes.last_analysis_stats.undetected // 0')
+          harmless=$(printf '%s' "$body" | jq -r '.data.attributes.last_analysis_stats.harmless // 0')
+          analysis_date=$(printf '%s' "$body" | jq -r '.data.attributes.last_analysis_date // 0')
+          date_iso=$(date -u -d "@${analysis_date}" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || echo unknown)
+          link="https://www.virustotal.com/gui/file/${sha}"
+          cat > vt-section.md <<EOF
+          <!-- virustotal:start -->
+          ### VirusTotal
+          - Archive: \`${zip}\` (SHA-256: \`${sha}\`)
+          - Report: ${link}
+          - Detections: ${malicious} malicious, ${suspicious} suspicious, ${undetected} undetected, ${harmless} harmless (analysis date: ${date_iso})
+          <!-- virustotal:end -->
+          EOF
+          gh release view "$tag" --json body --jq .body > current.md
+          awk 'BEGIN{skip=0} /<!-- virustotal:start -->/{skip=1; next} /<!-- virustotal:end -->/{skip=0; next} !skip{print}' current.md > base.md
+          { cat base.md; echo; cat vt-section.md; } > release-notes.md
+          gh release edit "$tag" --notes-file release-notes.md
+          gh release upload "$tag" "$zip" --clobber
+          echo "VirusTotal report: ${link}"
+          echo "Detections: ${malicious} malicious, ${suspicious} suspicious, ${undetected} undetected, ${harmless} harmless"

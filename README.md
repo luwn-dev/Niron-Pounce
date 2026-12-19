@@ -165,7 +165,7 @@ All settings are optional and can live in a JSON file: `pounce.config.json` in t
 
 ## Security
 
-See [SECURITY.md](SECURITY.md). No token or request body is written to logs or storage; log lines pass through a redaction filter; responses are `Cache-Control: no-store`; only the fixed upstream and the opt-in read-only REST paths are contacted; redirects are never followed. Observability is enabled in `wrangler.toml` so the operator can see invocations and errors. No binary is shipped; if your policy requires a VirusTotal check, scan the repository URL or a release archive on VirusTotal.
+See [SECURITY.md](SECURITY.md). No token or request body is written to logs or storage; log lines pass through a redaction filter; responses are `Cache-Control: no-store`; only the fixed upstream and the opt-in read-only REST paths are contacted; redirects are never followed. Observability is enabled in `wrangler.toml` so the operator can see invocations and errors. No binary is shipped; release archives are checked on VirusTotal by the `VirusTotal` workflow when the `VIRUSTOTAL_API_KEY` repository secret is configured, and the report link and detection counts are appended to the release notes.
 
 ## Develop
 
