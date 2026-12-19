@@ -1,7 +1,10 @@
 # Changelog
+## 1.0.7
+- `npm run bench` restored to `node benchmarks/proxy.ts` (1.0.6 dropped the command name).
+- The release workflow now also publishes the `npm test` output to `ci-last.log` on the `ci-log` branch, so a failing gate is readable without the Actions UI.
+- No runtime change since 1.0.6.
 ## 1.0.6
 - Regression tests for the 1.0.5 upstream parity (`tests/parity.test.ts`): toolset and read-only routes, the `features` query parameter, `Mcp-Method` / `Mcp-Name` projection, `X-MCP-Exclude-Tools` / `X-MCP-Features` forwarding, `_meta` protocol pinning, stateless early-SSE keep-alive and the empty-response error frame.
-- `npm run bench` pointed at `benchmarks/proxy.ts` (was `node benchmarks/proxy.ts` with a missing command name).
 - No runtime change since 1.0.5.
 ## 1.0.5
 - Parity with the hosted GitHub MCP server (`github/github-mcp-server` @ d1b59730), see `docs/UPSTREAM-PARITY.md`:

@@ -22,7 +22,13 @@ jobs:
           node-version: 24
       - run: npm install --package-lock-only --ignore-scripts --no-audit --no-fund
       - run: npm ci
-      - run: npm test
+      - name: npm test
+        run: |
+          set +e
+          npm test > ci-test.log 2>&1
+          code=$?
+          cat ci-test.log
+          exit $code
       - run: npm run typecheck
       - run: npm run build
       - run: npm run test:worker
@@ -51,3 +57,21 @@ jobs:
           awk -v tag="$version" 'BEGIN{p=0} $0=="## " tag {p=1; next} /^## / {p=0} p' CHANGELOG.md > release-notes.md
           if ! grep -q '[^[:space:]]' release-notes.md; then printf 'See CHANGELOG.md for details.\n' > release-notes.md; fi
           gh release create "$tag" --target "$GITHUB_SHA" --title "Niron-Pounce $tag" --notes-file release-notes.md --latest
+      - name: Publish test log to the ci-log branch
+        if: always()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set +e
+          if [ ! -f ci-test.log ]; then npm test > ci-test.log 2>&1; fi
+          head=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)
+          if [ -z "$head" ]; then echo "no head sha, skipping"; exit 0; fi
+          gh api -X POST "repos/$GITHUB_REPOSITORY/git/refs" -f "ref=refs/heads/ci-log" -f "sha=$head" >/dev/null 2>&1
+          existing=$(gh api "repos/$GITHUB_REPOSITORY/contents/ci-last.log?ref=ci-log" --jq .sha 2>/dev/null)
+          content=$(base64 -w0 ci-test.log)
+          if [ -n "$existing" ]; then
+            gh api -X PUT "repos/$GITHUB_REPOSITORY/contents/ci-last.log" -f "message=ci: test log" -f "content=$content" -f "branch=ci-log" -f "sha=$existing" >/dev/null
+          else
+            gh api -X PUT "repos/$GITHUB_REPOSITORY/contents/ci-last.log" -f "message=ci: test log" -f "content=$content" -f "branch=ci-log" >/dev/null
+          fi
+          echo "test log published to the ci-log branch"
