@@ -1,7 +1,11 @@
 # Changelog
+## 1.0.6
+- Regression tests for the 1.0.5 upstream parity (`tests/parity.test.ts`): toolset and read-only routes, the `features` query parameter, `Mcp-Method` / `Mcp-Name` projection, `X-MCP-Exclude-Tools` / `X-MCP-Features` forwarding, `_meta` protocol pinning, stateless early-SSE keep-alive and the empty-response error frame.
+- `npm run bench` pointed at `benchmarks/proxy.ts` (was `node benchmarks/proxy.ts` with a missing command name).
+- No runtime change since 1.0.5.
 ## 1.0.5
 - Parity with the hosted GitHub MCP server (`github/github-mcp-server` @ d1b59730), see `docs/UPSTREAM-PARITY.md`:
-  - The hosted server is **stateless** (`StreamableHTTPOptions{Stateless: true}`), so the early-SSE keep-alive path no longer requires an `mcp-session-id` header — previously it only engaged for clients that happened to have a session, i.e. almost never. It is now used for every POST with an SSE `Accept` that expects a reply: `initialize` is still forwarded unchanged and notifications (no `id`) stay on the plain path.
+  - The hosted server is **stateless** (`StreamableHTTPOptions{Stateless: true}`), so the early-SSE keep-alive path no longer requires an `mcp-session-id` header - previously it only engaged for clients that happened to have a session, i.e. almost never. It is now used for every POST with an SSE `Accept` that expects a reply: `initialize` is still forwarded unchanged and notifications (no `id`) stay on the plain path.
   - Toolset and read-only routes are supported: `/mcp/readonly`, `/mcp/insiders`, `/mcp/readonly/insiders`, `/mcp/x/<toolset>` and the same with a mode, each forwarded to the matching upstream URL. Unknown shapes still return 404.
   - `?features=...` is forwarded (it was rejected with 400); any other query parameter is still rejected.
   - `X-MCP-Exclude-Tools` and `X-MCP-Features` are forwarded; `Mcp-Method` and `Mcp-Name` are now part of the forwarded header set.
@@ -12,10 +16,10 @@
 ## 1.0.4
 - `src/stdio.ts`: stdio transport for desktop clients (VS Code Roo Code, Claude Desktop, Cursor, Continue). It spawns nothing extra: each stdin JSON-RPC line goes through `createProxy` in-process, the response (JSON or SSE, with keep-alive comments dropped) is written back as one line, `mcp-session-id` and `mcp-protocol-version` are remembered between calls, and an upstream failure becomes a JSON-RPC error reply instead of silence. `POUNCE_URL` switches the bridge to a remote/Worker endpoint.
 - `pounce.config.json` support (`src/configfile.ts`): port, token/tokenFile, url, heartbeat/timeout/size limits, normalize, SHA-256 fallback, diagnose, allowedOrigin, upstream, protocolVersion, retries. Search order `POUNCE_CONFIG`, `./pounce.config.json`, `~/.pounce/config.json`; environment variables override file values; unknown keys are rejected.
-- New variables: `POUNCE_TOKEN`, `POUNCE_TOKEN_FILE`, `POUNCE_URL`, `POUNCE_UPSTREAM`, `POUNCE_PROTOCOL_VERSION` (pin `mcp-protocol-version` sent upstream), `POUNCE_RETRIES` (retries for read-only JSON-RPC methods only), `POUNCE_STDIO`.
+- New variables: `POUNCE_TOKEN`, `POUNCE_TOKEN_FILE`, `POUNCE_URL`, `POUNCE_UPSTREAM`, `POUNCE_PROTOCOL_VERSION`, `POUNCE_RETRIES` (retries for read-only JSON-RPC methods only), `POUNCE_STDIO`.
 - `GET /health?format=json` returns the effective configuration; `/health` headers add `x-pounce-upstream` and `x-pounce-protocol`.
 - `src/local.ts` is now a CLI: `--stdio`, `--port`, `--config`, `--help`. `npm run stdio` / `npm run mcp` start the stdio bridge.
-- Docs: `docs/CLIENTS.md` (per-client setup and troubleshooting), `docs/pounce.config.schema.json`, example `pounce.config.example.json`.
+- Docs: `docs/CLIENTS.md`, `docs/pounce.config.schema.json`, example `pounce.config.example.json`.
 - No behaviour change for existing Worker deployments: new options are opt-in.
 ## 1.0.3
 - Early SSE keep-alive: for authenticated POST calls (an `mcp-session-id` header is present and the call is not the SHA-256 repair path) the proxy answers `200 text/event-stream` immediately and emits `: keep-alive` comments every `POUNCE_HEARTBEAT_MS` while waiting for upstream, instead of staying silent until upstream headers arrive. This is the fix for client timeouts ("MCP connection is unavailable") on long `push_files` calls.
@@ -33,6 +37,6 @@
 - Verified end to end against the hosted GitHub MCP endpoint through the Cloudflare Worker and an MCP client: initialize, tool list, directory listings and SHA-256 file reads through the opt-in recovery.
 - Worker hardening: no exception escapes the fetch handler (JSON 500 with `x-pounce-error: config|internal` plus a `console.error` line), null-body responses for 204/205/304, exception-safe stream release/enqueue/close, header timeout cleared on every path, stream setup failures cancel the upstream.
 - Configuration: trimmed values, empty bindings treated as unset, trailing slash tolerated in POUNCE_ALLOWED_ORIGIN, new POUNCE_DIAG flag (defaults to the SHA-256 fallback value).
-- SHA-256 fallback: lazily allocated frame buffer, 512 KiB frame cap, hex-table digest, HTTP status in REST errors, `[pounce:fallback:<reason>]` diagnostics (ineligible, shape, content-shape, pattern, rest:<status>), last-event-id veto removed for POST.
-- Deployment: `POUNCE_SHA256_FALLBACK = "1"` declared in `wrangler.toml`; plaintext variables created in the Cloudflare dashboard are removed by `wrangler deploy`.
+- SHA-256 fallback: lazily allocated frame buffer, 512 KiB frame cap, hex-table digest, HTTP status in REST errors, `[pounce:fallback:<reason>]` diagnostics, last-event-id veto removed for POST.
+- Deployment: `POUNCE_SHA256_FALLBACK = "1"` declared in `wrangler.toml`.
 - CI: lockfile refresh step before `npm ci`; tag-triggered release workflow.
