@@ -2,7 +2,7 @@ import {withHeartbeat} from './sse.ts';
 import type {Call} from './sha256.ts';
 import {candidate,repairStream} from './sha256.ts';
 export const UPSTREAM='https://api.githubcopilot.com/mcp/';
-export const VERSION='1.0.4';
+export const VERSION='1.0.5';
 export interface Options {
   fetcher?: typeof fetch;
   heartbeatMs?: number;
@@ -16,12 +16,43 @@ export interface Options {
   protocolVersion?: string;
   retries?: number;
 }
-const reqHeaders=new Set(['authorization','accept','content-type','mcp-session-id','mcp-protocol-version','last-event-id','mcp-param-owner','mcp-param-repo','x-mcp-toolsets','x-mcp-tools','x-mcp-readonly','x-mcp-lockdown','x-mcp-insiders','user-agent']);
+const reqHeaders=new Set(['authorization','accept','content-type','mcp-session-id','mcp-protocol-version','last-event-id','mcp-method','mcp-name','mcp-param-owner','mcp-param-repo','x-mcp-toolsets','x-mcp-tools','x-mcp-readonly','x-mcp-lockdown','x-mcp-insiders','x-mcp-exclude-tools','x-mcp-features','user-agent']);
 const resHeaders=new Set(['content-type','mcp-session-id','mcp-protocol-version','retry-after','www-authenticate','allow','x-ratelimit-limit','x-ratelimit-remaining','x-ratelimit-reset','x-github-request-id']);
 const validName=/^[A-Za-z0-9_.-]{1,100}$/;
+const toolsetName=/^[A-Za-z0-9_-]{1,40}$/;
+const methodName=/^[A-Za-z0-9_/.-]{1,64}$/;
+const itemName=/^[A-Za-z0-9_.:\/-]{1,300}$/;
 // Read-only JSON-RPC methods that are safe to repeat after a connection error.
 // Writes (tools/call) are never retried.
 const retryableMethods=new Set(['initialize','ping','tools/list','resources/list','resources/templates/list','prompts/list']);
+const encoder=new TextEncoder();
+function encodeJson(value:unknown):Uint8Array<ArrayBuffer>{
+  const bytes=encoder.encode(JSON.stringify(value));
+  const out=new Uint8Array(bytes.byteLength);
+  out.set(bytes);
+  return out;
+}
+// The hosted server publishes toolset and read-only variants as URL suffixes
+// (/mcp/readonly, /mcp/insiders, /mcp/readonly/insiders, /mcp/x/<toolset> and
+// the same with a mode). Only those exact shapes are accepted.
+function pathSuffix(pathname:string):string|undefined{
+  if(pathname!=='/mcp'&&!pathname.startsWith('/mcp/'))return undefined;
+  let rest=pathname.slice(4);
+  while(rest.startsWith('/'))rest=rest.slice(1);
+  while(rest.endsWith('/'))rest=rest.slice(0,-1);
+  if(rest==='')return '';
+  const mode=(value:string)=>value==='readonly'||value==='insiders'||value==='readonly/insiders';
+  if(mode(rest))return rest;
+  if(rest.startsWith('x/')){
+    const parts=rest.slice(2).split('/');
+    const toolset=parts[0]??'';
+    if(!toolsetName.test(toolset))return undefined;
+    const tail=parts.slice(1).join('/');
+    if(tail==='')return 'x/'+toolset;
+    if(mode(tail))return 'x/'+toolset+'/'+tail;
+  }
+  return undefined;
+}
 function copyHeaders(source:Headers, allowed:Set<string>){
   const out=new Headers();
   const nominated=new Set((source.get('connection')??'').toLowerCase().split(',').map(s=>s.trim()));
@@ -51,6 +82,7 @@ async function readLimited(request:Request, limit:number):Promise<Uint8Array<Arr
 const bodiless=(status:number)=>status===204||status===205||status===304;
 export function createProxy(options:Options={}){
   const {fetcher=fetch,heartbeatMs=15000,maxBodyBytes=1048576,headerTimeoutMs=60000,normalize=true,sha256Fallback=false,diagnose=false,allowedOrigin,upstream=UPSTREAM,protocolVersion,retries=0}=options;
+  const upstreamBase=upstream.endsWith('/')?upstream:upstream+'/';
   return async function proxy(request:Request):Promise<Response>{
     const url=new URL(request.url), method=request.method;
     const origin=request.headers.get('origin');
@@ -80,8 +112,12 @@ export function createProxy(options:Options={}){
         'x-pounce-protocol':protocolVersion??'-'
       });
     }
-    if(url.pathname!=='/mcp'&&url.pathname!=='/mcp/')return fail(404,'Not found');
-    if(url.search)return fail(400,'Query parameters not supported');
+    const suffix=pathSuffix(url.pathname);
+    if(suffix===undefined)return fail(404,'Not found');
+    if(url.search){
+      const names=[...url.searchParams.keys()];
+      if(names.length===0||names.some(name=>name!=='features'))return fail(400,'Query parameters not supported');
+    }
     if(method==='OPTIONS'&&origin&&origin===allowedOrigin){
       const m=request.headers.get('access-control-request-method');
       if(!m||!['GET','POST','DELETE'].includes(m))return fail(405,'Method not allowed');
@@ -90,6 +126,10 @@ export function createProxy(options:Options={}){
       return new Response(null,{status:204,headers:cors});
     }
     if(!['GET','POST','DELETE'].includes(method))return fail(405,'Method not allowed',{allow:'GET, POST, DELETE'});
+    let target:URL;
+    try{target=new URL(suffix,upstreamBase);}catch{return fail(500,'Invalid upstream');}
+    if(url.search)target.search=url.search;
+    const upstreamUrl=target.href;
     const headers=copyHeaders(request.headers,reqHeaders);
     if(protocolVersion)headers.set('mcp-protocol-version',protocolVersion);
     if(!/^Bearer [A-Za-z0-9._~+\/=-]+$/i.test(headers.get('authorization')??''))return fail(401,'Bearer token required');
@@ -99,6 +139,8 @@ export function createProxy(options:Options={}){
     let body:Uint8Array<ArrayBuffer>|undefined;
     let readCall:Call|undefined;
     let rpcMethod='';
+    let rpcId:unknown=null;
+    let hasId=false;
     if(method==='POST'){
       if(headers.get('content-type')?.split(';')[0]?.trim().toLowerCase()!=='application/json')return fail(415,'Expected application/json');
       try{body=await readLimited(request,maxBodyBytes);}catch(e){return fail(e instanceof LimitError?413:400,'Invalid or oversized request body');}
@@ -106,6 +148,22 @@ export function createProxy(options:Options={}){
         const parsed:unknown=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(body));
         if(!jsonObject(parsed))return fail(400,'Expected a JSON-RPC object');
         if(typeof parsed.method==='string')rpcMethod=parsed.method;
+        hasId='id' in parsed;
+        rpcId=parsed.id===undefined?null:parsed.id;
+        if(protocolVersion&&jsonObject(parsed.params)&&jsonObject(parsed.params._meta)){
+          // The hosted server reads params._meta before the header, so pin both.
+          const meta=parsed.params._meta;
+          if(typeof meta['io.modelcontextprotocol/protocolVersion']==='string'&&meta['io.modelcontextprotocol/protocolVersion']!==protocolVersion){
+            meta['io.modelcontextprotocol/protocolVersion']=protocolVersion;
+            body=encodeJson(parsed);
+          }
+        }
+        if(normalize&&methodName.test(rpcMethod)&&!headers.has('mcp-method'))headers.set('mcp-method',rpcMethod);
+        if(normalize&&!headers.has('mcp-name')&&jsonObject(parsed.params)){
+          const params=parsed.params;
+          const name=parsed.method==='tools/call'||parsed.method==='prompts/get'?params.name:parsed.method==='resources/read'?params.uri:undefined;
+          if(typeof name==='string'&&itemName.test(name))headers.set('mcp-name',name);
+        }
         if(normalize&&parsed.method==='tools/call'&&jsonObject(parsed.params)&&jsonObject(parsed.params.arguments)){
           for(const key of ['owner','repo']){
             const value=parsed.params.arguments[key];
@@ -128,13 +186,13 @@ export function createProxy(options:Options={}){
     const cleanup=()=>request.signal.removeEventListener('abort',onAbort);
     const timeout=setTimeout(()=>{try{abort.abort(new Error('Upstream timeout'));}catch{}},headerTimeoutMs);
     const canRetry=retries>0&&retryableMethods.has(rpcMethod)&&!readCall;
-    // Early SSE keep-alive (1.0.3): only when the client asked for SSE (Accept
-    // contains text/event-stream), an mcp-session-id header is present, and the
-    // call is not the SHA-256 repair path. Requests without an SSE Accept keep
-    // the plain JSON forwarding path unchanged. Retryable read-only calls skip
-    // the early stream so a connection error can be retried before any byte.
-    if(method==='POST'&&wantsSse&&heartbeatMs>0&&request.headers.has('mcp-session-id')&&!readCall&&!canRetry){
-      const pending=fetcher(upstream,{method,headers,body,redirect:'manual',signal:abort.signal});
+    // Early SSE keep-alive: any request that expects an answer and asked for
+    // SSE gets a stream immediately, so keep-alive comments flow while the
+    // upstream is still working. `initialize` is forwarded unchanged and a
+    // notification (no id) is never wrapped. The hosted server is stateless,
+    // so an mcp-session-id must not be required here.
+    if(method==='POST'&&wantsSse&&heartbeatMs>0&&hasId&&rpcMethod!=='initialize'&&!readCall&&!canRetry){
+      const pending=fetcher(upstreamUrl,{method,headers,body,redirect:'manual',signal:abort.signal});
       let settled:Response|undefined;
       let failed=false;
       let wake:(()=>void)|undefined;
@@ -155,7 +213,11 @@ export function createProxy(options:Options={}){
           if(failed||!settled){try{c.error(new Error('upstream unavailable'));}catch{}return;}
           const r=settled;
           const ct=(r.headers.get('content-type')??'').split(';')[0].trim().toLowerCase();
-          if(!r.body){try{c.enqueue(new TextEncoder().encode('data: {}\n\n'));c.close();}catch{}return;}
+          if(!r.body){
+            const frame=JSON.stringify({jsonrpc:'2.0',id:rpcId,error:{code:-32000,message:'pounce: empty upstream response'}});
+            try{c.enqueue(new TextEncoder().encode('data: '+frame+'\n\n'));c.close();}catch{}
+            return;
+          }
           try{
             if(ct==='text/event-stream'){
               const rd=r.body.getReader();
@@ -175,7 +237,7 @@ export function createProxy(options:Options={}){
     let response:Response|undefined;
     const attempts=1+(canRetry?retries:0);
     for(let attempt=0;attempt<attempts;attempt++){
-      try{response=await fetcher(upstream,{method,headers,body,redirect:'manual',signal:abort.signal});break;}
+      try{response=await fetcher(upstreamUrl,{method,headers,body,redirect:'manual',signal:abort.signal});break;}
       catch{
         if(attempt+1>=attempts){clearTimeout(timeout);cleanup();return fail(502,'Upstream unavailable');}
       }
