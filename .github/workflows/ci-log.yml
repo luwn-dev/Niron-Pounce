@@ -17,12 +17,18 @@ jobs:
     steps:
       - uses: actions/checkout@v6
         with:
-          persist-credentials: false
+          # needs the persisted token so the commit step below can push
+          persist-credentials: true
       - uses: actions/setup-node@v6
         with:
           node-version: 24
       - name: Run source tests
         run: node --test --test-timeout=20000 tests/*.test.ts > ci-last.log 2>&1 || true
+      - name: Run typecheck if available
+        run: |
+          if [ -f node_modules/.bin/tsc ]; then
+            node_modules/.bin/tsc --noEmit >> ci-last.log 2>&1 || echo "TYPECHECK FAILED" >> ci-last.log
+          fi
       - name: Publish ci-last.log
         run: |
           git config user.name "github-actions[bot]"
