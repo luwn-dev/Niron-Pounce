@@ -1,21 +1,46 @@
 # Setup
 
-All settings are optional. Set local environment variables before starting the process, or declare Worker variables under `wrangler.toml` `[vars]` / Settings → Variables & Secrets. Do not store a GitHub PAT here; it belongs to the MCP client.
+All settings are optional. They can come from a JSON file (`pounce.config.json`), from environment variables, or from Worker variables under `wrangler.toml` `[vars]` / Settings -> Variables & Secrets. Precedence: **environment > file > defaults**.
 
-> Worker note: `wrangler deploy` rebuilds the Worker's bindings from configuration and removes plaintext variables created in the dashboard. Declare them in `wrangler.toml` under `[vars]` (secrets survive deploys, text variables do not). This repository ships `POUNCE_SHA256_FALLBACK = "1"` there.
+## Config file (local Node only)
+
+Search order: `POUNCE_CONFIG` (explicit path), `./pounce.config.json`, `~/.pounce/config.json` (`%USERPROFILE%\.pounce\config.json` on Windows). Copy `pounce.config.example.json` and edit. Unknown keys are rejected; boolean keys use JSON `true`/`false`; strings and numbers are converted to the matching `POUNCE_*` variable.
+
+```json
+{
+  "port": 8787,
+  "tokenFile": "~/.pounce/token",
+  "heartbeatMs": 15000,
+  "headerTimeoutMs": 300000,
+  "retries": 1
+}
+```
+
+Schema: `docs/pounce.config.schema.json`. Client recipes: `docs/CLIENTS.md`.
+
+## Variables
 
 | Variable | Default | Description |
 |---|---|---|
-| POUNCE_PORT | 8787 | Local port only (1–65535) |
-| POUNCE_HEARTBEAT_MS | 15000 | SSE idle interval, 0 disables (0–120000) |
-| POUNCE_MAX_BODY_BYTES | 1048576 | POST body limit (1024–16777216) |
-| POUNCE_HEADER_TIMEOUT_MS | 60000 | Upstream response headers timeout (1000–300000) |
+| POUNCE_PORT | 8787 | Local HTTP port only (1-65535); ignored in stdio mode |
+| POUNCE_TOKEN | unset | GitHub PAT for the stdio bridge; `GITHUB_TOKEN`/`GH_TOKEN` are fallbacks |
+| POUNCE_TOKEN_FILE | unset | File containing the PAT (`~` expanded), used when POUNCE_TOKEN is empty |
+| POUNCE_URL | unset | stdio mode: forward to this HTTP endpoint instead of the in-process proxy |
+| POUNCE_STDIO | 0 | `1` makes `src/local.ts` behave like `src/stdio.ts` |
+| POUNCE_HEARTBEAT_MS | 15000 | SSE idle interval, 0 disables (0-120000) |
+| POUNCE_MAX_BODY_BYTES | 1048576 | POST body limit (1024-16777216) |
+| POUNCE_HEADER_TIMEOUT_MS | 60000 | Upstream response headers timeout (1000-300000) |
 | POUNCE_NORMALIZE | 1 | 0 disables routing header correction |
 | POUNCE_SHA256_FALLBACK | 0 | 1 enables the verified read-only SHA-256 REST fallback |
 | POUNCE_DIAG | = SHA-256 fallback | 1 appends `[pounce:fallback:<reason>]` to an unrepaired error, 0 silences |
 | POUNCE_ALLOWED_ORIGIN | unset | One exact HTTP(S) browser origin, without path; a trailing slash is tolerated and normalized |
+| POUNCE_UPSTREAM | GitHub MCP | Override the upstream endpoint (HTTP(S) URL, no fragment) |
+| POUNCE_PROTOCOL_VERSION | unset | Pin the `mcp-protocol-version` header sent upstream (`YYYY-MM-DD`) |
+| POUNCE_RETRIES | 0 | Retries (0-5) for read-only JSON-RPC methods after a connection error; writes are never retried |
 
 Boolean variables accept only `0` and `1`; surrounding whitespace is ignored and an empty value counts as unset. An invalid value stops the process (local) or returns HTTP 500 with `x-pounce-error: config` and names the variable in the message (Worker).
+
+> Worker note: `wrangler deploy` rebuilds the Worker's bindings from configuration and removes plaintext variables created in the dashboard. Declare them in `wrangler.toml` under `[vars]` (secrets survive deploys, text variables do not). This repository ships `POUNCE_SHA256_FALLBACK = "1"` there.
 
 Example (Windows CMD, the project directory):
 
@@ -37,13 +62,22 @@ Example (Linux/macOS):
 POUNCE_NORMALIZE=0 sh start.sh
 ```
 
+HTTP mode command line (`src/local.ts`):
+
+```sh
+node src/local.ts --port 8787 --config ./pounce.config.json
+node src/local.ts --stdio          # same as node src/stdio.ts
+node src/local.ts --help
+```
+
 ## Acceptance
 
-1. `GET /health` → 200, body `ok`. No token needed.
-2. `GET /mcp` without `Authorization` → 401.
-3. Configure the client with its own limited PAT, initialize, list tools, read a README in an authorized repository.
-4. Compare a long call and a repository-specific read against a direct connection, with and without normalization.
-5. For a write smoke test, only use a disposable repository and a narrowly scoped PAT.
+1. `GET /health` -> 200, body `ok`. `GET /health?format=json` -> 200, JSON with the effective configuration. No token needed.
+2. `GET /mcp` without `Authorization` -> 401.
+3. Stdio: `printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}' | POUNCE_TOKEN=... node src/stdio.ts` prints one JSON-RPC line.
+4. Configure the client with its own limited PAT, initialize, list tools, read a README in an authorized repository.
+5. Compare a long call and a repository-specific read against a direct connection, with and without normalization.
+6. For a write smoke test, only use a disposable repository and a narrowly scoped PAT.
 
 Never expose the loopback HTTP server to the Internet or send a PAT over plaintext LAN HTTP. For mobile use, prefer your own HTTPS Worker; a phone's localhost is not your PC. Do not publish a PAT, private responses or session IDs.
 
@@ -62,11 +96,11 @@ If a read still fails, the error text ends with `[pounce:fallback:<reason>]`:
 | `pattern` | the error text no longer matches the known upstream message |
 | `rest:<status>` | the REST lookup was rejected or failed (401/403/404, timeout, size limit) |
 
-The recovery is read-only, uses the same PAT, checks commit → tree → blob membership and the Git blob SHA-256, refuses symlinks/submodules, follows no redirects, and returns the original error unchanged on any mismatch.
+The recovery is read-only, uses the same PAT, checks commit -> tree -> blob membership and the Git blob SHA-256, refuses symlinks/submodules, follows no redirects, and returns the original error unchanged on any mismatch.
 
 ## SHA-256 writes
 
-Upstream `create_or_update_file` compares the supplied blob SHA against current repository metadata. It expects the 64-character blob id returned when reading the file — not the commit SHA, not an ETag, not a hash of the plain file bytes and not a truncated SHA.
+Upstream `create_or_update_file` compares the supplied blob SHA against current repository metadata. It expects the 64-character blob id returned when reading the file - not the commit SHA, not an ETag, not a hash of the plain file bytes and not a truncated SHA.
 
 1. Read the file with `get_file_contents` on the exact branch (use `ref: refs/heads/BRANCH`). For an immutable commit read use `sha` instead of a 64-digit `ref`.
 2. Pass the file's whole current 64-character blob SHA in `create_or_update_file.sha`, with the same path and branch. Send plain text content, not base64. New files omit SHA.

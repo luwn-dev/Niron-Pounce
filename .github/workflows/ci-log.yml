@@ -1,0 +1,36 @@
+name: CI log
+# Publishes the source-test output to ci-last.log in the repository so the
+# result is readable without the Actions UI. Bot commits do not retrigger it.
+on:
+  push:
+    branches: [main]
+permissions:
+  contents: write
+concurrency:
+  group: ci-log-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  log:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    if: github.actor != 'github-actions[bot]'
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - name: Run source tests
+        run: node --test --test-timeout=20000 tests/*.test.ts > ci-last.log 2>&1 || true
+      - name: Publish ci-last.log
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add ci-last.log
+          if git diff --cached --quiet; then
+            echo "ci-last.log unchanged"
+          else
+            git commit -m "ci: publish test log"
+            git push
+          fi
