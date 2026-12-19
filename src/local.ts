@@ -7,6 +7,8 @@ import type {ReadableStream as NodeReadableStream} from 'node:stream/web';
 import {pathToFileURL} from 'node:url';
 import {createProxy} from './proxy.ts';
 import {config} from './config.ts';
+import {loadEnv} from './configfile.ts';
+import {runStdio} from './stdio.ts';
 
 // Canceling Readable.toWeb(req) destroys the client socket, preventing a 413
 // response. Use an iterator which leaves the socket intact until the response ends.
@@ -55,12 +57,54 @@ export function createLocalServer(handler:(r:Request)=>Promise<Response>){
     }
   });
 }
+
+const HELP=`Niron-Pounce
+
+Usage: node src/local.ts [options]
+
+  --stdio            bridge stdin/stdout JSON-RPC to the proxy (VS Code, Claude Desktop, Roo Code)
+  --port <n>          loopback HTTP port (default 8787 or POUNCE_PORT)
+  --config <path>     JSON configuration file (default pounce.config.json or ~/.pounce/config.json)
+  --help              this text
+
+HTTP endpoints: GET /health, GET /health?format=json, POST /mcp.
+`;
+
+function argValue(args:string[], name:string):string|undefined{
+  const index=args.indexOf(name);
+  return index>=0?args[index+1]:undefined;
+}
+
+export async function main():Promise<void>{
+  const args=process.argv.slice(2);
+  if(args.includes('--help')||args.includes('-h')){
+    console.log(HELP);
+    return;
+  }
+  const explicit=argValue(args,'--config');
+  const env=loadEnv(explicit?{...process.env,POUNCE_CONFIG:explicit}:process.env);
+  if(args.includes('--stdio')||env.POUNCE_STDIO==='1'){
+    await runStdio(env);
+    return;
+  }
+  const rawPort=argValue(args,'--port')??env.POUNCE_PORT??'8787';
+  const port=Number(rawPort);
+  if(!Number.isInteger(port)||port<1||port>65535)throw new Error('Invalid POUNCE_PORT');
+  const server=createLocalServer(createProxy(config(env)));
+  server.on('error',()=>{console.error('Pounce: cannot listen on requested port');process.exitCode=1;});
+  await new Promise<void>((resolve,reject)=>{
+    server.once('error',reject);
+    server.listen(port,'127.0.0.1',()=>{
+      console.log('Niron-Pounce: http://127.0.0.1:'+port+'/mcp');
+      console.log('Pounce: health http://127.0.0.1:'+port+'/health?format=json  stdio: node src/stdio.ts');
+      resolve();
+    });
+  });
+}
+
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
-  try{
-    const port=Number(process.env.POUNCE_PORT??8787);
-    if(!Number.isInteger(port)||port<1||port>65535)throw new Error('Invalid POUNCE_PORT');
-    const server=createLocalServer(createProxy(config(process.env)));
-    server.on('error',()=>{console.error('Pounce: cannot listen on requested port');process.exitCode=1;});
-    server.listen(port,'127.0.0.1',()=>console.log('Niron-Pounce: http://127.0.0.1:'+port+'/mcp'));
-  }catch{console.error('Pounce: invalid configuration');process.exitCode=1;}
+  main().catch((error:unknown)=>{
+    console.error('Pounce: '+(error instanceof Error?error.message:'invalid configuration'));
+    process.exitCode=1;
+  });
 }
