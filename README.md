@@ -13,7 +13,7 @@
 3. **Desktop transports.** Since 1.0.4 there is a **stdio bridge** (`src/stdio.ts`): the MCP client spawns one Node process, no port, no relay, no firewall rule — the most reliable way to run it on a PC with VS Code Roo Code, Claude Desktop, Cursor, Windsurf or Continue. Streamable HTTP (`POST /mcp`) stays for Chatbox, phones and the Worker.
 4. **`contents API returned malformed Git blob SHA` on reads** (GitHub MCP issue #4066). An opt-in, cryptographically verified recovery re-reads the file through read-only REST and checks the Git blob SHA-256 against the reported value. Large files return a `ResourceLink` instead of duplicating the body in `structuredContent`.
 5. **Chatbox and modern-protocol compatibility.** `normalize` fills the headers Chatbox omits; `POUNCE_PROTOCOL_VERSION=2025-11-25` pins the legacy protocol; optional `POUNCE_LEGACY_DISCOVER=1` and `POUNCE_AGGREGATE_TOOLS=1` handle `server/discover` and legacy `tools/list` pagination.
-6. **Deployment.** Local loopback HTTP/stdio, Cloudflare Workers, Docker, Tailscale Serve, Cloudflare Tunnel, reverse proxies and container hosts. See [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
+6. **Deployment.** Local loopback HTTP/stdio, Cloudflare Workers, Docker, Tailscale Serve, Cloudflare Tunnel, reverse proxies and container hosts. See [docs/CLIENTS.md](docs/CLIENTS.md#7-deployment).
 
 Standalone and self-hosted: zero runtime dependencies, no SDK, no build toolchain, nothing from any other project required.
 
@@ -104,7 +104,7 @@ docker run --rm -p 127.0.0.1:8787:8787 \
   niron-pounce:1.0.8
 ```
 
-For stdio: `docker run -i --rm --init -e POUNCE_TOKEN=... niron-pounce:1.0.8 --stdio`. See [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) for Tailscale Serve, Cloudflare Tunnel, reverse proxies and PaaS.
+For stdio: `docker run -i --rm --init -e POUNCE_TOKEN=... niron-pounce:1.0.8 --stdio`. See [docs/CLIENTS.md](docs/CLIENTS.md#7-deployment) for Tailscale Serve, Cloudflare Tunnel, reverse proxies and PaaS.
 
 ### Cloudflare Workers
 
@@ -177,4 +177,4 @@ npm run test:worker   # mocked GitHub through workerd (miniflare), after build
 npm run bench
 ```
 
-Validation history: [docs/VALIDATION.md](docs/VALIDATION.md) · Release notes: [docs/RELEASE_NOTES.md](docs/RELEASE_NOTES.md) · Clients: [docs/CLIENTS.md](docs/CLIENTS.md) · Deployment: [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) · Changes: [CHANGELOG.md](CHANGELOG.md) · License: [0BSD](LICENSE).
+Clients and deployment: [docs/CLIENTS.md](docs/CLIENTS.md) · Changes: [CHANGELOG.md](CHANGELOG.md) · License: [0BSD](LICENSE).

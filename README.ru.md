@@ -15,7 +15,7 @@
 3. **Настольные транспорты.** С 1.0.4 есть **stdio-мост** (`src/stdio.ts`): MCP-клиент запускает один процесс Node, без порта, релея и правила firewall — самый надёжный способ на ПК с VS Code Roo Code, Claude Desktop, Cursor, Windsurf или Continue. Streamable HTTP (`POST /mcp`) остаётся для Chatbox, телефонов и Worker.
 4. **`contents API returned malformed Git blob SHA` при чтении** (issue #4066). Опциональное проверяемое восстановление через read-only REST со сверкой SHA-256 Git-блоба; большие файлы возвращают `ResourceLink` вместо дублирования тела в `structuredContent`.
 5. **Совместимость с Chatbox и современным протоколом.** `normalize` заполняет заголовки, которые Chatbox не отправляет; `POUNCE_PROTOCOL_VERSION=2025-11-25` фиксирует legacy-протокол; опциональные `POUNCE_LEGACY_DISCOVER=1` и `POUNCE_AGGREGATE_TOOLS=1` обрабатывают `server/discover` и пагинацию `tools/list`.
-6. **Развёртывание.** Локальный loopback HTTP/stdio, Cloudflare Workers, Docker, Tailscale Serve, Cloudflare Tunnel, обратные прокси и контейнерные хостинги. См. [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
+6. **Развёртывание.** Локальный loopback HTTP/stdio, Cloudflare Workers, Docker, Tailscale Serve, Cloudflare Tunnel, обратные прокси и контейнерные хостинги. См. [docs/CLIENTS.md](docs/CLIENTS.md#7-deployment).
 
 Автономный инструмент: ноль runtime-зависимостей, без SDK, сборщиков и других проектов.
 
@@ -106,7 +106,7 @@ docker run --rm -p 127.0.0.1:8787:8787 \
   niron-pounce:1.0.8
 ```
 
-Для stdio: `docker run -i --rm --init -e POUNCE_TOKEN=... niron-pounce:1.0.8 --stdio`. См. [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) про Tailscale Serve, Cloudflare Tunnel, обратные прокси и PaaS.
+Для stdio: `docker run -i --rm --init -e POUNCE_TOKEN=... niron-pounce:1.0.8 --stdio`. См. [docs/CLIENTS.md](docs/CLIENTS.md#7-deployment) про Tailscale Serve, Cloudflare Tunnel, обратные прокси и PaaS.
 
 ### Cloudflare Workers
 
@@ -179,4 +179,4 @@ npm run test:worker   # mocked GitHub через workerd (miniflare), после
 npm run bench
 ```
 
-История проверок: [docs/VALIDATION.md](docs/VALIDATION.md) · Заметки релизов: [docs/RELEASE_NOTES.md](docs/RELEASE_NOTES.md) · Клиенты: [docs/CLIENTS.md](docs/CLIENTS.md) · Развёртывание: [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) · Изменения: [CHANGELOG.md](CHANGELOG.md) · Лицензия: [0BSD](LICENSE).
+Клиенты и развёртывание: [docs/CLIENTS.md](docs/CLIENTS.md) · Изменения: [CHANGELOG.md](CHANGELOG.md) · Лицензия: [0BSD](LICENSE).

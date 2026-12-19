@@ -1,4 +1,7 @@
 # Changelog
+
+Release notes are generated from the matching `## <version>` section of this file by `.github/workflows/release.yml`.
+
 ## 1.0.8
 ### Fixed
 - Large `get_file_contents` responses no longer duplicate the file body in `structuredContent` on protocol `2026-07-28`; files at or above 512 KiB (1 MiB on legacy protocol) return a `ResourceLink` with the Contents API download URL and size.
@@ -11,7 +14,7 @@
 - `POUNCE_STREAM_BODIES=1` streams POST bodies with a declared `Content-Length` over 1 MiB without parsing them and still enforces `POUNCE_MAX_BODY_BYTES`.
 
 ### Added
-- Docker: `Dockerfile` (Node 24 Alpine, non-root, healthcheck), `.dockerignore`, `docker-compose.yml`; deployment guide in `docs/DEPLOYMENT.md` (Docker, Tailscale Serve, Cloudflare Tunnel + Access, reverse proxies, PaaS, PAT security).
+- Docker: `Dockerfile` (Node 24 Alpine, non-root, healthcheck), `.dockerignore`, `docker-compose.yml`; deployment guide in `docs/CLIENTS.md` (Docker, Tailscale Serve, Cloudflare Tunnel + Access, reverse proxies, PaaS, PAT security).
 - CI: Node 22/24/26 matrix, Docker build/smoke job, and `ci-log.yml` publishing the test log through the GitHub API.
 - `stdio` is accepted as a boolean key in `pounce.config.json`; `/health?format=json` also reports host, allowed hosts, trust-proxy and allowed-origin settings.
 
@@ -71,7 +74,7 @@ Then read a file from a SHA-256 repository through the client: the answer starts
 ## 1.0.1
 - macOS removed from the push CI matrix (macOS runner jobs stalled for minutes); macOS is available on demand through the `macOS (manual)` workflow. Windows runs the source tests without installing devDependencies.
 - `npm test` bounds every test with `--test-timeout=20000`; every workflow job has `timeout-minutes`; a new push cancels the superseded run for the same ref.
-- README rewritten around problem -> solution -> quick check -> limits; documentation no longer links to other projects; release notes moved to `docs/RELEASE_NOTES.md`.
+- README rewritten around problem -> solution -> quick check -> limits; documentation no longer links to other projects; release notes are kept in `CHANGELOG.md`.
 - No Worker runtime change: the deployment only picks up the version bump.
 ## 1.0.0
 - First stable release: GitHub MCP compatibility proxy for local Node and Cloudflare Workers.

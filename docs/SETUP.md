@@ -19,7 +19,7 @@ Search order: `POUNCE_CONFIG` (explicit path), `./pounce.config.json`, `~/.pounc
 }
 ```
 
-Schema: `docs/pounce.config.schema.json`. Client recipes: `docs/CLIENTS.md`. Deployment recipes: `docs/DEPLOYMENT.md`.
+Schema: `docs/pounce.config.schema.json`. Client and deployment recipes: `docs/CLIENTS.md`.
 
 ## Variables
 
