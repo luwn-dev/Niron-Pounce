@@ -131,9 +131,14 @@ test('large legacy file returns a ResourceLink and no structuredContent',async()
  assert.equal(blobCalls(),0);
 });
 test('structured detection prefers the _meta protocol version over the header',async()=>{
- const request={...requestBody,params:{...requestBody.params,_meta:{'io.modelcontextprotocol/protocolVersion':'2026-07-28'}}};
- const {run}=setup({protocol:'2025-11-25',request});
- const value=await (await run()).json() as any;
- assert.equal(value.result.isError,false);
- assert.ok(value.result.structuredContent);
+  const request={...requestBody,params:{...requestBody.params,_meta:{'io.modelcontextprotocol/protocolVersion':'2026-07-28'}}};
+  const {run}=setup({protocol:'2025-11-25',request});
+  const value=await (await run()).json() as any;
+  assert.equal(value.result.isError,false);
+  assert.ok(value.result.structuredContent);
+  const newer={...requestBody,params:{...requestBody.params,_meta:{'io.modelcontextprotocol/protocolVersion':'2026-09-01'}}};
+  const newerRun=setup({protocol:'2025-11-25',request:newer});
+  const newerValue=await (await newerRun.run()).json() as any;
+  assert.equal(newerValue.result.isError,false);
+  assert.ok(newerValue.result.structuredContent);
 });

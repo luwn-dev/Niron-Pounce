@@ -57,9 +57,13 @@ project (or `%USERPROFILE%\.pounce\config.json`):
 
 ## 3. Streamable HTTP (Chatbox, Roo Code with HTTP transport, remote)
 
-```sh
-set POUNCE_HEADER_TIMEOUT_MS=300000   & rem Windows CMD
-sh start.sh                            # Linux/macOS
+```bash
+# Windows CMD
+set POUNCE_HEADER_TIMEOUT_MS=300000
+start.bat
+
+# Linux/macOS
+POUNCE_HEADER_TIMEOUT_MS=300000 sh start.sh
 ```
 
 Then in the client: transport **Streamable HTTP**, URL `http://127.0.0.1:8787/mcp`,
@@ -99,11 +103,19 @@ tools fail with `header mismatch: missing Mcp-Param-owner header`. Pounce fixes
 the header mismatch with `normalize` (default on). For the most predictable
 Chatbox setup:
 
-```sh
+```bash
+# Windows CMD
 set POUNCE_PROTOCOL_VERSION=2025-11-25
 set POUNCE_LEGACY_DISCOVER=1
 set POUNCE_AGGREGATE_TOOLS=1
 set POUNCE_GET_TIMEOUT_MS=5000
+start.bat
+
+# Linux/macOS
+POUNCE_PROTOCOL_VERSION=2025-11-25 \
+POUNCE_LEGACY_DISCOVER=1 \
+POUNCE_AGGREGATE_TOOLS=1 \
+POUNCE_GET_TIMEOUT_MS=5000 \
 sh start.sh
 ```
 
@@ -174,7 +186,7 @@ Precedence: **environment variables > config file > defaults**. The file is
 | `autoProtocol` | `POUNCE_AUTO_PROTOCOL` | false | remember upstream protocol version and downgrade later requests |
 | `auth401` | `POUNCE_AUTH_401` | false | map explicit upstream 401 tool errors to HTTP 401 |
 | `getTimeoutMs` | `POUNCE_GET_TIMEOUT_MS` | 0 | GET timeout in ms; 0 disables; timeout returns 405 |
-| `streamBodies` | `POUNCE_STREAM_BODIES` | false | stream POST bodies over 1 MiB without parsing |
+| `streamBodies` | `POUNCE_STREAM_BODIES` | false | stream POST bodies with a declared `Content-Length` over 1 MiB without parsing; the body limit is still enforced |
 | `stdio` | `POUNCE_STDIO` | 0 | `1` = `src/local.ts` behaves like `src/stdio.ts` |
 
 Boolean keys accept JSON `true`/`false`; in variables only `0` and `1`. Unknown

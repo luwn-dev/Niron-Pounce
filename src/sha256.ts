@@ -22,7 +22,8 @@ export function candidate(x:unknown,headers:Headers):Call|undefined{
   const meta=obj(x.params._meta)?x.params._meta:undefined;
   const metaVersion=meta&&typeof meta['io.modelcontextprotocol/protocolVersion']==='string'?meta['io.modelcontextprotocol/protocolVersion']:undefined;
   const version=metaVersion??headers.get('mcp-protocol-version')??undefined;
-  return {id:x.id,owner:a.owner,repo:a.repo,path,ref:(a.sha??a.ref) as string|undefined,structured:version==='2026-07-28'};
+  const structured=typeof version==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(version)&&version>='2026-07-28';
+  return {id:x.id,owner:a.owner,repo:a.repo,path,ref:(a.sha??a.ref) as string|undefined,structured};
 }
 function requireOK(ok:unknown):asserts ok {if(!ok)throw new Error('Unverified GitHub response');}
 async function boundedJSON(response:Response):Promise<Obj>{

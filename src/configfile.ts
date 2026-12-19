@@ -5,6 +5,7 @@ import {join} from 'node:path';
 /** JSON key -> POUNCE_* variable. Node-only: never imported by the Worker. */
 const mapping:Record<string,string>={
   port:'POUNCE_PORT',
+  stdio:'POUNCE_STDIO',
   token:'POUNCE_TOKEN',
   tokenFile:'POUNCE_TOKEN_FILE',
   url:'POUNCE_URL',

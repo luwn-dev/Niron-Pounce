@@ -2,6 +2,7 @@
   "$schema": "https://raw.githubusercontent.com/luwn-dev/Niron-Pounce/main/docs/pounce.config.schema.json",
   "//": "Copy to pounce.config.json next to the project, or to ~/.pounce/config.json. Environment variables override these values. Never commit a token.",
   "port": 8787,
+  "stdio": false,
   "host": "127.0.0.1",
   "tokenFile": "~/.pounce/token",
   "heartbeatMs": 15000,

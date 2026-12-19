@@ -94,29 +94,33 @@ Nothing to do — the Worker redeploys on push to `main`.
 
 ---
 
-## v1.0.8 — P0/P1 compatibility and deployment
+## v1.0.8 — compatibility, large files and deployment
 
 ### What breaks without it
 
 Chatbox Auto mode fails repo-scoped tools with `header mismatch: missing Mcp-Param-owner header`; large `get_file_contents` responses exceed 1 MiB SSE limits on protocol `2026-07-28`; long `push_files` calls hit the old 60 s/1 MiB defaults; reverse proxies, Tailscale Serve and Docker are rejected by the loopback-only Host check.
 
-### What this release does (P0/P1 only)
+### What this release does
 
-- **P0:** version 1.0.8; 5 MiB default body limit; 300 s default header timeout; SHA-256 fallback uses `_meta` for structured detection and returns `ResourceLink` for large files without duplicating the body; `POUNCE_HOST`/`POUNCE_ALLOWED_HOSTS`/`POUNCE_TRUST_PROXY`; Dockerfile/compose; Node 22/24/26 CI matrix and `ci-log.yml` gh api fix; Chatbox protocol pin, `POUNCE_LEGACY_DISCOVER=1`, `POUNCE_AGGREGATE_TOOLS=1`.
-- **P1:** large-file `ResourceLink` thresholds (512 KiB modern / 1 MiB legacy); opt-in `POUNCE_STREAM_BODIES=1`; `POUNCE_AUTO_PROTOCOL=1`; arbitrary validated `Mcp-Param-*` forwarding; optional `POUNCE_AUTH_401=1` and `POUNCE_GET_TIMEOUT_MS`; deployment docs for Docker, Tailscale Serve, Cloudflare Tunnel + Access, reverse proxies and PaaS.
-- **P2 deferred:** standalone binary spike (Bun/Deno compile or Node SEA), Go/Rust rewrite evaluation, optional ETag cache and upstream tool-semantics work are recorded in `docs/ROADMAP.md` and are **not** part of 1.0.8.
+- **Large files.** `get_file_contents` returns a `ResourceLink` for files at or above 512 KiB on modern protocol (1 MiB on legacy) instead of duplicating the body in `structuredContent`; the SHA-256 recovery detects the structured protocol from `params._meta` first, then the header.
+- **Long calls.** Default request body limit is 5 MiB and the default header timeout is 300 s.
+- **Local HTTP.** `POUNCE_HOST`/`--host`, `POUNCE_ALLOWED_HOSTS` and `POUNCE_TRUST_PROXY` support Docker, Tailscale Serve and reverse proxies; loopback remains the default.
+- **Chatbox.** `normalize` fills the missing `Mcp-Param-*` headers; `POUNCE_PROTOCOL_VERSION=2025-11-25` pins the legacy protocol; optional `POUNCE_LEGACY_DISCOVER=1` answers `server/discover` with JSON-RPC `-32601` and `POUNCE_AGGREGATE_TOOLS=1` merges `tools/list` pages.
+- **Protocol and compatibility.** Arbitrary validated `Mcp-Param-*` headers are forwarded; `POUNCE_AUTO_PROTOCOL=1` remembers the upstream `MCP-Protocol-Version` and downgrades later requests; `POUNCE_AUTH_401=1` maps explicit upstream 401 tool errors to HTTP 401; `POUNCE_GET_TIMEOUT_MS` returns 405 for a timed-out GET; `POUNCE_STREAM_BODIES=1` streams POST bodies with a declared `Content-Length` over 1 MiB without parsing them and still enforces the body limit.
+- **Deployment.** Dockerfile (Node 24 Alpine, non-root, healthcheck), `.dockerignore`, `docker-compose.yml` and `docs/DEPLOYMENT.md` (Docker, Tailscale Serve, Cloudflare Tunnel + Access, reverse proxies, PaaS, PAT security).
+- **CI.** Node 22/24/26 matrix, Docker build/smoke job, and `ci-log.yml` publishing the test log through the GitHub API.
 
 ### Upgrade
 
 Nothing to do for an existing Worker built from `main`: the deploy picks up `wrangler.toml`. For a manual deploy:
 
-```sh
+```bash
 npm ci && npm run deploy
 ```
 
 ### Verify
 
-```sh
+```bash
 curl -s -o /dev/null -w '%{http_code}\n' https://<worker>/health   # 200
 curl -s -o /dev/null -w '%{http_code}\n' https://<worker>/mcp      # 401
 ```
@@ -128,5 +132,5 @@ Then read a file from a SHA-256 repository through the client: the answer starts
 - A PAT is still required, still belongs in the client, and is still the only authorization.
 - Keep-alive cannot prevent all client or upstream timeouts, session expiry or network failures.
 - The SHA-256 fallback is read-only and opt-in; large files return a `ResourceLink` with a short-lived download URL.
-- `POUNCE_STREAM_BODIES=1` skips normalization/SHA-256 candidate detection for bodies over 1 MiB.
+- `POUNCE_STREAM_BODIES=1` skips normalization and SHA-256 candidate detection for streamed bodies.
 - Pounce is a proxy, not a replacement for the official GitHub MCP server.

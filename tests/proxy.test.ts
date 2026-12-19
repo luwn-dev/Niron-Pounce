@@ -117,4 +117,13 @@ test('streamBodies forwards a large body as a stream without parsing it',async()
  const body='{"jsonrpc":"2.0","id":16,"method":"tools/call","params":{"name":"push_files","arguments":{"owner":"a","repo":"b","files":[{"path":"x","content":"'+'x'.repeat(1024*1024)+'"}]}}}';
  const r=await p(request('/mcp',{method:'POST',headers:{...auth,'content-length':String(body.length)},body}));
  assert.equal(r.status,202);assert.equal(streamed,true);
+ const limited=createProxy({streamBodies:true,maxBodyBytes:1024*1024+8,fetcher:async(_,init)=>{
+  assert.ok(init?.body instanceof ReadableStream);
+  const reader=init.body.getReader();
+  for(;;){const {done}=await reader.read();if(done)break;}
+  return new Response(null,{status:202});
+ }});
+ const oversized='x'.repeat(1024*1024+16);
+ const limitedResponse=await limited(request('/mcp',{method:'POST',headers:{...auth,'content-length':String(1024*1024+1)},body:oversized}));
+ assert.equal(limitedResponse.status,413);
 });

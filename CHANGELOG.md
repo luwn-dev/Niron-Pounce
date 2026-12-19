@@ -1,23 +1,41 @@
 # Changelog
 ## 1.0.8
-### P0 — release blockers and compatibility
-- Version 1.0.8 in `package.json`, `src/proxy.ts` (`/health` now reports 1.0.8) and README status.
-- Default `POUNCE_MAX_BODY_BYTES` raised from 1 MiB to 5 MiB (matching the upstream GitHub MCP limit); default `POUNCE_HEADER_TIMEOUT_MS` raised to 300 s for long `push_files` calls.
-- SHA-256 fallback: `structured` is detected from `params._meta` first, then the header; large files return a `ResourceLink` from the Contents API metadata instead of duplicating the body in `structuredContent` (512 KiB threshold on modern protocol, 1 MiB on legacy).
-- Local HTTP: `POUNCE_HOST`/`--host`, `POUNCE_ALLOWED_HOSTS` and `POUNCE_TRUST_PROXY` for Docker, Tailscale Serve and reverse proxies; loopback remains the default.
-- Docker: `Dockerfile` (Node 24 Alpine, non-root, healthcheck), `.dockerignore`, `docker-compose.yml`; docs for `--init` stdio and HTTP mode.
-- CI: Node 22/24/26 matrix, Docker build/smoke job, `ci-log.yml` publishes via `gh api` to avoid the repository object-format mismatch.
-- Chatbox: documented `POUNCE_PROTOCOL_VERSION=2025-11-25` + `normalize=1`; added opt-in `POUNCE_LEGACY_DISCOVER=1` (`server/discover` → JSON-RPC `-32601`) and `POUNCE_AGGREGATE_TOOLS=1` (`tools/list` pagination merge).
+### Fixed
+- Large `get_file_contents` responses no longer duplicate the file body in `structuredContent` on protocol `2026-07-28`; files at or above 512 KiB (1 MiB on legacy protocol) return a `ResourceLink` with the Contents API download URL and size.
+- SHA-256 read recovery now detects the structured protocol from `params._meta` first, then the `MCP-Protocol-Version` header, and treats protocol `2026-07-28` and newer as modern.
+- Long `push_files` calls are no longer cut off by the old 1 MiB body limit or 60 s header timeout: defaults are now 5 MiB and 300 s.
+- Local HTTP behind Docker, Tailscale Serve and reverse proxies no longer fails with `invalid Host header`: `POUNCE_HOST`/`--host`, `POUNCE_ALLOWED_HOSTS` and `POUNCE_TRUST_PROXY` are available; loopback remains the default.
+- Chatbox Auto mode: `normalize` fills the missing `Mcp-Param-*` headers; `POUNCE_PROTOCOL_VERSION=2025-11-25` pins the legacy protocol; optional `POUNCE_LEGACY_DISCOVER=1` answers `server/discover` with JSON-RPC `-32601` and `POUNCE_AGGREGATE_TOOLS=1` merges `tools/list` pages.
+- Optional `POUNCE_AUTH_401=1` maps explicit upstream 401 tool errors to HTTP 401; `POUNCE_GET_TIMEOUT_MS` returns 405 for a timed-out GET instead of hanging.
+- Arbitrary validated `Mcp-Param-*` headers are forwarded; `POUNCE_AUTO_PROTOCOL=1` remembers the upstream `MCP-Protocol-Version` and downgrades later requests.
+- `POUNCE_STREAM_BODIES=1` streams POST bodies with a declared `Content-Length` over 1 MiB without parsing them and still enforces `POUNCE_MAX_BODY_BYTES`.
 
-### P1 — large files, protocol and deployment
-- Large-file handling: `ResourceLink` for >=512 KiB on modern protocol / >=1 MiB on legacy; 5 MiB request bodies; opt-in `POUNCE_STREAM_BODIES=1` streams bodies over 1 MiB without parsing.
-- Protocol: opt-in `POUNCE_AUTO_PROTOCOL=1` remembers the upstream `MCP-Protocol-Version` and downgrades later requests; arbitrary validated `Mcp-Param-*` headers are forwarded.
-- Optional compatibility: `POUNCE_AUTH_401=1` maps explicit upstream 401 tool errors to HTTP 401; `POUNCE_GET_TIMEOUT_MS` returns 405 for a timed-out GET instead of hanging.
-- Deployment docs: `docs/DEPLOYMENT.md` covers Docker, Tailscale Serve, Cloudflare Tunnel + Access, reverse proxies, PaaS and PAT security.
-- Tests: 57 Node tests, including large-file ResourceLink, `_meta` protocol detection, host/trust-proxy, legacy discover, tools/list aggregation, auto protocol, auth401, GET timeout and streamed bodies.
+### Added
+- Docker: `Dockerfile` (Node 24 Alpine, non-root, healthcheck), `.dockerignore`, `docker-compose.yml`; deployment guide in `docs/DEPLOYMENT.md` (Docker, Tailscale Serve, Cloudflare Tunnel + Access, reverse proxies, PaaS, PAT security).
+- CI: Node 22/24/26 matrix, Docker build/smoke job, and `ci-log.yml` publishing the test log through the GitHub API.
+- `stdio` is accepted as a boolean key in `pounce.config.json`; `/health?format=json` also reports host, allowed hosts, trust-proxy and allowed-origin settings.
 
-### P2 — deferred to future versions (not in 1.0.8)
-- Standalone binary spike (Bun/Deno compile or Node SEA) and a possible Go/Rust rewrite are deferred and recorded in `docs/ROADMAP.md`; optional ETag cache and upstream tool-semantics work are also deferred.
+### Upgrade
+Nothing to do for an existing Worker built from `main`: the deploy picks up `wrangler.toml`. For a manual deploy:
+
+```bash
+npm ci && npm run deploy
+```
+
+### Verify
+```bash
+curl -s -o /dev/null -w '%{http_code}\n' https://<worker>/health   # 200
+curl -s -o /dev/null -w '%{http_code}\n' https://<worker>/mcp      # 401
+```
+
+Then read a file from a SHA-256 repository through the client: the answer starts with `successfully downloaded text file (SHA: …) — verified by Pounce`; a large file returns a `ResourceLink`.
+
+### Limits
+- A PAT is still required, still belongs in the client, and is still the only authorization.
+- Keep-alive cannot prevent all client or upstream timeouts, session expiry or network failures.
+- The SHA-256 fallback is read-only and opt-in; large files return a `ResourceLink` with a short-lived download URL.
+- `POUNCE_STREAM_BODIES=1` skips normalization and SHA-256 candidate detection for streamed bodies.
+- Pounce is a proxy, not a replacement for the official GitHub MCP server.
 
 ## 1.0.7
 - `npm run bench` restored to `node benchmarks/proxy.ts` (1.0.6 dropped the command name).

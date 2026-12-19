@@ -9,6 +9,7 @@ Search order: `POUNCE_CONFIG` (explicit path), `./pounce.config.json`, `~/.pounc
 ```json
 {
   "port": 8787,
+  "stdio": false,
   "host": "127.0.0.1",
   "tokenFile": "~/.pounce/token",
   "heartbeatMs": 15000,
@@ -47,11 +48,11 @@ Schema: `docs/pounce.config.schema.json`. Client recipes: `docs/CLIENTS.md`. Dep
 | POUNCE_AUTO_PROTOCOL | 0 | 1 remembers the upstream `MCP-Protocol-Version` and downgrades later requests to it |
 | POUNCE_AUTH_401 | 0 | 1 maps explicit upstream `401`/`Bad credentials` tool errors to HTTP 401 with `WWW-Authenticate: Bearer` |
 | POUNCE_GET_TIMEOUT_MS | 0 | 0 disables; otherwise GET requests time out after this many ms and return 405 instead of hanging |
-| POUNCE_STREAM_BODIES | 0 | 1 streams POST bodies over 1 MiB without parsing them (skips normalization and SHA-256 candidate detection for those requests) |
+| POUNCE_STREAM_BODIES | 0 | 1 streams POST bodies with a declared `Content-Length` over 1 MiB without parsing them (skips normalization and SHA-256 candidate detection for those requests); the body limit is still enforced |
 
 Boolean variables accept only `0` and `1`; surrounding whitespace is ignored and an empty value counts as unset. An invalid value stops the process (local) or returns HTTP 500 with `x-pounce-error: config` and names the variable in the message (Worker).
 
-> Worker note: `wrangler deploy` rebuilds the Worker's bindings from configuration and removes plaintext variables created in the dashboard. Declare them in `wrangler.toml` under `[vars]` (secrets survive deploys, text variables do not). This repository ships `POUNCE_SHA256_FALLBACK = "1"` there.
+> Worker note: `wrangler deploy` rebuilds the Worker's bindings from configuration and removes plaintext variables created in the dashboard. Declare them in `wrangler.toml` under `[vars]` (secrets survive deploys, text variables do not). This repository ships `POUNCE_SHA256_FALLBACK = "1"` and `POUNCE_HEADER_TIMEOUT_MS = "300000"` there.
 
 Example (Windows CMD, the project directory):
 
@@ -107,7 +108,7 @@ If a read still fails, the error text ends with `[pounce:fallback:<reason>]`:
 | `pattern` | the error text no longer matches the known upstream message |
 | `rest:<status>` | the REST lookup was rejected or failed (401/403/404, timeout, size limit) |
 
-The recovery is read-only, uses the same PAT, checks commit -> tree -> blob membership and the Git blob SHA-256, refuses symlinks/submodules, follows no redirects, and returns the original error unchanged on any mismatch. Files below 512 KiB on modern protocol (1 MiB on legacy) are returned inline; larger files return a `ResourceLink` with the Contents API download URL and size, so the body is not duplicated in `structuredContent`.
+The recovery is read-only, uses the same PAT, checks commit -> tree -> blob membership and the Git blob SHA-256, refuses symlinks/submodules, follows no redirects, and returns the original error unchanged on any mismatch. Files below 512 KiB on modern protocol (1 MiB on legacy) are returned inline; files at or above the threshold return a `ResourceLink` with the Contents API download URL and size, so the body is not duplicated in `structuredContent`.
 
 ## SHA-256 writes
 

@@ -90,6 +90,53 @@ async function readLimited(request:Request, limit:number):Promise<Uint8Array<Arr
   for(const bytes of chunks){out.set(bytes,offset);offset+=bytes.length;}
   return out;
 }
+function limitedBodyStream(reader:ReadableStreamDefaultReader<Uint8Array>, initial:Uint8Array[], limit:number, onLimit:()=>void):ReadableStream<Uint8Array>{
+  let total=initial.reduce((sum,chunk)=>sum+chunk.byteLength,0);
+  let index=0;
+  return new ReadableStream<Uint8Array>({
+    async pull(controller){
+      try{
+        if(total>limit){onLimit();void reader.cancel().catch(()=>{});controller.error(new LimitError());return;}
+        if(index<initial.length){controller.enqueue(initial[index++]!);return;}
+        const {done,value}=await reader.read();
+        if(done){controller.close();return;}
+        total+=value.byteLength;
+        if(total>limit){onLimit();void reader.cancel().catch(()=>{});controller.error(new LimitError());return;}
+        controller.enqueue(value);
+      }catch(error){controller.error(error);}
+    },
+    cancel(reason){return reader.cancel(reason);}
+  },{highWaterMark:0});
+}
+async function readBody(request:Request, limit:number, streamBodies:boolean, onLimit:()=>void):Promise<{bytes?:Uint8Array<ArrayBuffer>,stream?:ReadableStream<Uint8Array>,streamed:boolean}>{
+  const declared=request.headers.get('content-length');
+  if(declared!==null&&(!/^\d+$/.test(declared)||Number(declared)>limit))throw new LimitError();
+  if(!request.body)return {bytes:new Uint8Array(),streamed:false};
+  if(!streamBodies)return {bytes:await readLimited(request,limit),streamed:false};
+  const declaredLength=declared!==null&&/^\d+$/.test(declared)?Number(declared):undefined;
+  if(declaredLength!==undefined){
+    if(declaredLength>1024*1024)return {stream:limitedBodyStream(request.body.getReader(),[],limit,onLimit),streamed:true};
+    return {bytes:await readLimited(request,limit),streamed:false};
+  }
+  // No Content-Length: peek up to 1 MiB, then switch to streaming without parsing.
+  const reader=request.body.getReader(), chunks:Uint8Array[]=[];let total=0,done=false;
+  try{
+    while(total<=1024*1024){
+      const result=await reader.read();
+      if(result.done){done=true;break;}
+      total+=result.value.byteLength;
+      if(total>limit){void reader.cancel().catch(()=>{});throw new LimitError();}
+      chunks.push(result.value);
+    }
+  }catch(error){try{reader.releaseLock();}catch{}throw error;}
+  if(done){
+    reader.releaseLock();
+    const out=new Uint8Array(total);let offset=0;
+    for(const chunk of chunks){out.set(chunk,offset);offset+=chunk.length;}
+    return {bytes:out,streamed:false};
+  }
+  return {stream:limitedBodyStream(reader,chunks,limit,onLimit),streamed:true};
+}
 async function readResponseBytes(response:Response, limit:number):Promise<Uint8Array<ArrayBuffer>|undefined>{
   const declared=response.headers.get('content-length');
   if(declared!==null&&(!/^\d+$/.test(declared)||Number(declared)>limit))return undefined;
@@ -160,7 +207,7 @@ async function maybeAuth401(response:Response,outgoing:Headers):Promise<Response
 // constructor for these statuses throws a TypeError inside the Worker.
 const bodiless=(status:number)=>status===204||status===205||status===304;
 export function createProxy(options:Options={}){
-  const {fetcher=fetch,heartbeatMs=15000,maxBodyBytes=5242880,headerTimeoutMs=300000,normalize=true,sha256Fallback=false,diagnose=false,allowedOrigin,upstream=UPSTREAM,protocolVersion,retries=0,legacyDiscover=false,aggregateTools=false,autoProtocol=false,auth401=false,getTimeoutMs=0,streamBodies=false}=options;
+  const {fetcher=fetch,heartbeatMs=15000,maxBodyBytes=5242880,headerTimeoutMs=300000,normalize=true,sha256Fallback=false,diagnose=false,allowedOrigin,upstream=UPSTREAM,protocolVersion,retries=0,host,allowedHosts,trustProxy=false,legacyDiscover=false,aggregateTools=false,autoProtocol=false,auth401=false,getTimeoutMs=0,streamBodies=false}=options;
   const upstreamBase=upstream.endsWith('/')?upstream:upstream+'/';
   let negotiatedProtocol:string|undefined;
   return async function proxy(request:Request):Promise<Response>{
@@ -181,7 +228,7 @@ export function createProxy(options:Options={}){
       if(url.searchParams.get('format')==='json'){
         const h=new Headers(cors);
         h.set('content-type','application/json; charset=utf-8');
-        return new Response(JSON.stringify({version:VERSION,upstream,protocolVersion:protocolVersion??null,heartbeatMs,maxBodyBytes,headerTimeoutMs,normalize,sha256Fallback,diagnose,retries,legacyDiscover,aggregateTools,autoProtocol,auth401,getTimeoutMs,streamBodies}),{status:200,headers:h});
+        return new Response(JSON.stringify({version:VERSION,upstream,protocolVersion:protocolVersion??null,host:host??null,allowedHosts:allowedHosts??null,trustProxy,allowedOrigin:allowedOrigin??null,heartbeatMs,maxBodyBytes,headerTimeoutMs,normalize,sha256Fallback,diagnose,retries,legacyDiscover,aggregateTools,autoProtocol,auth401,getTimeoutMs,streamBodies}),{status:200,headers:h});
       }
       return fail(200,'ok',{
         'x-pounce-version':VERSION,
@@ -224,15 +271,17 @@ export function createProxy(options:Options={}){
     let hasId=false;
     let parsed:Record<string,unknown>|undefined;
     let streamed=false;
+    let streamLimitExceeded=false;
     if(method==='POST'){
       if(headers.get('content-type')?.split(';')[0]?.trim().toLowerCase()!=='application/json')return fail(415,'Expected application/json');
-      const declared=request.headers.get('content-length');
-      const declaredLength=declared!==null&&/^\d+$/.test(declared)?Number(declared):undefined;
-      if(streamBodies&&declaredLength!==undefined&&declaredLength>1024*1024&&declaredLength<=maxBodyBytes&&request.body){
-        body=request.body;
+      let read:{bytes?:Uint8Array<ArrayBuffer>,stream?:ReadableStream<Uint8Array>,streamed:boolean};
+      try{read=await readBody(request,maxBodyBytes,streamBodies,()=>{streamLimitExceeded=true;});}
+      catch(e){return fail(e instanceof LimitError?413:400,'Invalid or oversized request body');}
+      if(read.streamed){
+        body=read.stream;
         streamed=true;
       }else{
-        try{bodyBytes=await readLimited(request,maxBodyBytes);}catch(e){return fail(e instanceof LimitError?413:400,'Invalid or oversized request body');}
+        bodyBytes=read.bytes!;
         body=bodyBytes;
         try{
           const parsedValue:unknown=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bodyBytes));
@@ -347,6 +396,7 @@ export function createProxy(options:Options={}){
     for(let attempt=0;attempt<attempts;attempt++){
       try{response=await fetcher(upstreamUrl,init);break;}
       catch{
+        if(streamLimitExceeded){clearTimeout(timeout);cleanup();return fail(413,'Invalid or oversized request body');}
         if(attempt+1>=attempts){
           clearTimeout(timeout);cleanup();
           if(method==='GET'&&timedOut&&getTimeoutMs>0)return fail(405,'GET SSE not available',{allow:'POST, DELETE'});
@@ -356,6 +406,7 @@ export function createProxy(options:Options={}){
     }
     if(!response){
       clearTimeout(timeout);cleanup();
+      if(streamLimitExceeded)return fail(413,'Invalid or oversized request body');
       if(method==='GET'&&timedOut&&getTimeoutMs>0)return fail(405,'GET SSE not available',{allow:'POST, DELETE'});
       return fail(502,'Upstream unavailable');
     }

@@ -9,10 +9,11 @@ import {config} from '../src/config.ts';
 test('pounce.config.json maps onto POUNCE_* and the environment wins',()=>{
   const dir=mkdtempSync(join(tmpdir(),'pounce-'));
   const path=join(dir,'pounce.config.json');
-  writeFileSync(path,JSON.stringify({port:9123,heartbeatMs:20000,normalize:false,sha256Fallback:true,protocolVersion:'2025-11-25',token:'file-token',url:'https://worker.example/mcp',host:'0.0.0.0',allowedHosts:['proxy.example','localhost:8787'],trustProxy:true,legacyDiscover:true,aggregateTools:true,autoProtocol:true,auth401:true,getTimeoutMs:5000,streamBodies:true}));
+  writeFileSync(path,JSON.stringify({port:9123,stdio:true,heartbeatMs:20000,normalize:false,sha256Fallback:true,protocolVersion:'2025-11-25',token:'file-token',url:'https://worker.example/mcp',host:'0.0.0.0',allowedHosts:['proxy.example','localhost:8787'],trustProxy:true,legacyDiscover:true,aggregateTools:true,autoProtocol:true,auth401:true,getTimeoutMs:5000,streamBodies:true}));
   const env=loadEnv({POUNCE_CONFIG:path,POUNCE_PORT:'9999'});
   const options=config(env);
   assert.equal(env.POUNCE_PORT,'9999');
+  assert.equal(env.POUNCE_STDIO,'1');
   assert.equal(options.heartbeatMs,20000);
   assert.equal(options.normalize,false);
   assert.equal(options.sha256Fallback,true);

@@ -34,7 +34,8 @@ release `v2.4.1`): `pkg/http/handler.go`, `pkg/http/headers/headers.go`,
   `MCP-Protocol-Version` and downgrades later requests to it.
 - Max request body: upstream `DefaultMaxRequestBodyBytes = 5 MiB`. Pounce 1.0.8
   raises its default from 1 MiB to 5 MiB to match; `POUNCE_STREAM_BODIES=1`
-  streams bodies over 1 MiB without parsing them.
+  streams POST bodies with a declared `Content-Length` over 1 MiB without
+  parsing them and still enforces the body limit.
 - Typed output / `structuredContent` is exposed only for negotiated protocol
   `2026-07-28` or newer. Pounce's SHA-256 fallback mirrors that gate using
   `_meta` first, then the header.

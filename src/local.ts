@@ -108,12 +108,12 @@ const HELP=`Niron-Pounce
 Usage: node src/local.ts [options]
 
   --stdio            bridge stdin/stdout JSON-RPC to the proxy (VS Code, Claude Desktop, Roo Code)
-  --port <n>          loopback HTTP port (default 8787 or POUNCE_PORT)
+  --port <n>          HTTP port (default 8787 or POUNCE_PORT)
   --host <addr>       listen address (default 127.0.0.1 or POUNCE_HOST; use 0.0.0.0 only in a container)
   --config <path>     JSON configuration file (default pounce.config.json or ~/.pounce/config.json)
   --help              this text
 
-HTTP endpoints: GET /health, GET /health?format=json, POST /mcp.
+HTTP endpoints: GET /health, GET /health?format=json, GET/POST/DELETE /mcp.
 `;
 
 function argValue(args:string[], name:string):string|undefined{
