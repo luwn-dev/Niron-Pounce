@@ -83,8 +83,8 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           if [ -z "$VIRUSTOTAL_API_KEY" ]; then
-            echo "::error::VIRUSTOTAL_API_KEY repository secret is not configured. Add a VirusTotal API v3 key to enable the release check."
-            exit 1
+            echo "::warning::VIRUSTOTAL_API_KEY repository secret is not configured; skipping the VirusTotal check. Add a VirusTotal API v3 key and run this workflow manually for the release."
+            exit 0
           fi
           tag="${{ steps.tag.outputs.tag }}"
           zip="${{ steps.archive.outputs.zip }}"
