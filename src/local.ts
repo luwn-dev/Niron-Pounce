@@ -1,5 +1,6 @@
 import {createServer} from 'node:http';
 import type {IncomingMessage} from 'node:http';
+import {isIP} from 'node:net';
 import process from 'node:process';
 import {Readable} from 'node:stream';
 import {pipeline} from 'node:stream/promises';
@@ -9,6 +10,50 @@ import {createProxy} from './proxy.ts';
 import {config} from './config.ts';
 import {loadEnv} from './configfile.ts';
 import {runStdio} from './stdio.ts';
+
+export interface LocalServerOptions {
+  allowedHosts?: string[];
+  trustProxy?: boolean;
+}
+
+function splitHost(value:string):{hostname:string,port?:string}{
+  const lower=value.trim().toLowerCase();
+  if(lower.startsWith('[')){
+    const end=lower.indexOf(']');
+    if(end<0)return {hostname:lower};
+    const rest=lower.slice(end+1);
+    return {hostname:lower.slice(0,end+1),port:rest.startsWith(':')?rest.slice(1):undefined};
+  }
+  const first=lower.indexOf(':');
+  if(first>0&&first===lower.lastIndexOf(':'))return {hostname:lower.slice(0,first),port:lower.slice(first+1)};
+  return {hostname:lower};
+}
+
+function hostAllowed(hostHeader:string,port:number,options:LocalServerOptions,forwarded?:string):boolean{
+  const candidates:string[]=options.trustProxy&&forwarded?[forwarded.split(',')[0]!.trim()]:[hostHeader];
+  for(const candidate of candidates){
+    if(!candidate)continue;
+    const parsed=splitHost(candidate);
+    if(parsed.hostname==='127.0.0.1'||parsed.hostname==='localhost'||parsed.hostname==='[::1]'){
+      if(parsed.port===undefined||parsed.port===String(port))return true;
+    }
+    if(options.allowedHosts){
+      for(const allowed of options.allowedHosts){
+        const a=splitHost(allowed);
+        if(a.port!==undefined){
+          if(parsed.hostname===a.hostname&&parsed.port===a.port)return true;
+        }else if(parsed.hostname===a.hostname)return true;
+      }
+    }
+  }
+  return false;
+}
+
+function validListenHost(host:string):boolean{
+  if(host==='localhost')return true;
+  if(isIP(host))return true;
+  return /^[A-Za-z0-9](?:[A-Za-z0-9.-]{0,253}[A-Za-z0-9])?$/.test(host);
+}
 
 // Canceling Readable.toWeb(req) destroys the client socket, preventing a 413
 // response. Use an iterator which leaves the socket intact until the response ends.
@@ -22,11 +67,11 @@ function requestBody(req:IncomingMessage):ReadableStream<Uint8Array>{
     cancel(){void iterator.return?.().catch(()=>{});req.pause();}
   },{highWaterMark:0});
 }
-export function createLocalServer(handler:(r:Request)=>Promise<Response>){
+export function createLocalServer(handler:(r:Request)=>Promise<Response>,options:LocalServerOptions={}){
   return createServer(async(req,res)=>{
-    const port=req.socket.localPort;
-    const hosts=['127.0.0.1:'+port,'localhost:'+port,'[::1]:'+port];
-    if(!hosts.includes(req.headers.host??'')||!req.url?.startsWith('/')||req.url.startsWith('//')){
+    const port=req.socket.localPort??0;
+    const forwarded=options.trustProxy?String(req.headers['x-forwarded-host']??''):undefined;
+    if(!hostAllowed(req.headers.host??'',port,options,forwarded)||!req.url?.startsWith('/')||req.url.startsWith('//')){
       res.writeHead(403,{'connection':'close'});res.end('Invalid Host');return;
     }
     const abort=new AbortController();
@@ -64,6 +109,7 @@ Usage: node src/local.ts [options]
 
   --stdio            bridge stdin/stdout JSON-RPC to the proxy (VS Code, Claude Desktop, Roo Code)
   --port <n>          loopback HTTP port (default 8787 or POUNCE_PORT)
+  --host <addr>       listen address (default 127.0.0.1 or POUNCE_HOST; use 0.0.0.0 only in a container)
   --config <path>     JSON configuration file (default pounce.config.json or ~/.pounce/config.json)
   --help              this text
 
@@ -87,16 +133,21 @@ export async function main():Promise<void>{
     await runStdio(env);
     return;
   }
+  const options=config(env);
   const rawPort=argValue(args,'--port')??env.POUNCE_PORT??'8787';
   const port=Number(rawPort);
   if(!Number.isInteger(port)||port<1||port>65535)throw new Error('Invalid POUNCE_PORT');
-  const server=createLocalServer(createProxy(config(env)));
+  const rawHost=argValue(args,'--host')??options.host??'127.0.0.1';
+  const host=rawHost.trim();
+  if(!validListenHost(host))throw new Error('Invalid POUNCE_HOST');
+  const server=createLocalServer(createProxy(options),{allowedHosts:options.allowedHosts,trustProxy:options.trustProxy});
   server.on('error',()=>{console.error('Pounce: cannot listen on requested port');process.exitCode=1;});
   await new Promise<void>((resolve,reject)=>{
     server.once('error',reject);
-    server.listen(port,'127.0.0.1',()=>{
-      console.log('Niron-Pounce: http://127.0.0.1:'+port+'/mcp');
-      console.log('Pounce: health http://127.0.0.1:'+port+'/health?format=json  stdio: node src/stdio.ts');
+    server.listen(port,host,()=>{
+      const display=host==='0.0.0.0'||host==='::'?'127.0.0.1':host.includes(':')?'['+host+']':host;
+      console.log('Niron-Pounce: http://'+display+':'+port+'/mcp');
+      console.log('Pounce: health http://'+display+':'+port+'/health?format=json  stdio: node src/stdio.ts');
       resolve();
     });
   });

@@ -56,7 +56,11 @@ jobs:
           version="${tag#v}"
           awk -v tag="$version" 'BEGIN{p=0} $0=="## " tag {p=1; next} /^## / {p=0} p' CHANGELOG.md > release-notes.md
           if ! grep -q '[^[:space:]]' release-notes.md; then printf 'See CHANGELOG.md for details.\n' > release-notes.md; fi
-          gh release create "$tag" --target "$GITHUB_SHA" --title "Niron-Pounce $tag" --notes-file release-notes.md --latest
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release edit "$tag" --target "$GITHUB_SHA" --title "Niron-Pounce $tag" --notes-file release-notes.md --latest
+          else
+            gh release create "$tag" --target "$GITHUB_SHA" --title "Niron-Pounce $tag" --notes-file release-notes.md --latest
+          fi
       - name: Publish test log to the ci-log branch
         if: always()
         env:

@@ -1,0 +1,10 @@
+node_modules
+.git
+.github
+dist
+tests
+benchmarks
+docs
+*.log
+pounce.config.json
+.env

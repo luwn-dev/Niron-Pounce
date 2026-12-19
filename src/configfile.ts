@@ -17,7 +17,16 @@ const mapping:Record<string,string>={
   allowedOrigin:'POUNCE_ALLOWED_ORIGIN',
   upstream:'POUNCE_UPSTREAM',
   protocolVersion:'POUNCE_PROTOCOL_VERSION',
-  retries:'POUNCE_RETRIES'
+  retries:'POUNCE_RETRIES',
+  host:'POUNCE_HOST',
+  allowedHosts:'POUNCE_ALLOWED_HOSTS',
+  trustProxy:'POUNCE_TRUST_PROXY',
+  legacyDiscover:'POUNCE_LEGACY_DISCOVER',
+  aggregateTools:'POUNCE_AGGREGATE_TOOLS',
+  autoProtocol:'POUNCE_AUTO_PROTOCOL',
+  auth401:'POUNCE_AUTH_401',
+  getTimeoutMs:'POUNCE_GET_TIMEOUT_MS',
+  streamBodies:'POUNCE_STREAM_BODIES'
 };
 
 function toEnvValue(key:string,value:unknown):string|undefined{
@@ -28,6 +37,7 @@ function toEnvValue(key:string,value:unknown):string|undefined{
     return String(value);
   }
   if(typeof value==='string')return value;
+  if(Array.isArray(value)&&value.every((item)=>typeof item==='string'))return value.join(',');
   throw new Error('Invalid configuration value: '+key);
 }
 

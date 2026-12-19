@@ -2,22 +2,24 @@
 
 **Drop-in proxy for the official GitHub MCP endpoint.** Fixes the failures real MCP clients hit and adds a verified read recovery:
 
-1. **Routing headers.** Clients that send `owner`/`repo` only inside the JSON-RPC arguments get `Mcp-Param-owner` / `Mcp-Param-repo` filled in from the validated arguments.
+1. **Routing headers.** Clients that send `owner`/`repo` only inside the JSON-RPC arguments get `Mcp-Param-owner` / `Mcp-Param-repo` filled in from the validated arguments; other `Mcp-Param-*` headers are forwarded.
 2. **Idle and slow calls.** `: keep-alive` comments are sent between complete SSE events, and since 1.0.3 the proxy answers authenticated POST calls with an SSE stream **immediately** — keep-alive comments flow while upstream is still working, so long `push_files` calls no longer end in `MCP connection is unavailable`.
 3. **Desktop transports.** Since 1.0.4 there is a **stdio bridge** (`src/stdio.ts`): the MCP client spawns one Node process, no port, no relay, no firewall rule — the most reliable way to run it on a PC with VS Code Roo Code, Claude Desktop, Cursor, Windsurf or Continue. Streamable HTTP (`POST /mcp`) stays for Chatbox, phones and the Worker.
-4. **`contents API returned malformed Git blob SHA` on reads** (GitHub MCP issue #4066). An opt-in, cryptographically verified recovery re-reads the file through read-only REST and checks the Git blob SHA-256 against the reported value.
+4. **`contents API returned malformed Git blob SHA` on reads** (GitHub MCP issue #4066). An opt-in, cryptographically verified recovery re-reads the file through read-only REST and checks the Git blob SHA-256 against the reported value. Large files return a `ResourceLink` instead of duplicating the body in `structuredContent`.
+5. **Chatbox and modern-protocol compatibility.** `normalize` fills the headers Chatbox omits; `POUNCE_PROTOCOL_VERSION=2025-11-25` pins the legacy protocol; optional `POUNCE_LEGACY_DISCOVER=1` and `POUNCE_AGGREGATE_TOOLS=1` handle `server/discover` and legacy `tools/list` pagination.
+6. **Deployment.** Local loopback HTTP/stdio, Cloudflare Workers, Docker, Tailscale Serve, Cloudflare Tunnel, reverse proxies and container hosts. See [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
 
 Standalone and self-hosted: zero runtime dependencies, no SDK, no build toolchain, nothing from any other project required.
 
 `MCP client -> Niron-Pounce -> api.githubcopilot.com/mcp/`
 
-**Status: 1.0.4** — verified end to end through a Cloudflare Worker with a real MCP client: initialize, tools/list, directory listings, verified file reads, and sustained keep-alive during long tool calls. 1.0.4 adds the stdio transport and `pounce.config.json`.
+**Status: 1.0.8** — verified end to end through a Cloudflare Worker with a real MCP client: initialize, tools/list, directory listings, verified file reads, and sustained keep-alive during long tool calls. 1.0.8 adds 5 MiB request bodies, 300 s default header timeout, large-file `ResourceLink`, host/trust-proxy support, Docker, Node 22/24/26 CI, Chatbox compatibility flags and optional auth/GET handling.
 
 ## Quick check (30 seconds)
 
 ### Local stdio (recommended on a desktop)
 
-1. Install Node.js 24 LTS (minimum 22.18).
+1. Install Node.js 24 LTS (minimum 22.18; Node 26 LTS is also supported).
 2. Point the client at the bridge — VS Code Roo Code, `mcp_settings.json`:
 
 ```json
@@ -40,6 +42,19 @@ Standalone and self-hosted: zero runtime dependencies, no SDK, no build toolchai
 2. Endpoint: `http://127.0.0.1:8787/mcp` (loopback only), client header `Authorization: Bearer <PAT>`.
 3. `curl -s "http://127.0.0.1:8787/health?format=json"` shows the version and effective flags.
 
+### Docker
+
+```sh
+docker build -t niron-pounce:1.0.8 .
+docker run --rm -p 127.0.0.1:8787:8787 \
+  -e POUNCE_HOST=0.0.0.0 \
+  -e POUNCE_ALLOWED_HOSTS=127.0.0.1:8787,localhost:8787 \
+  -e POUNCE_TOKEN=github_pat_... \
+  niron-pounce:1.0.8
+```
+
+For stdio: `docker run -i --rm --init -e POUNCE_TOKEN=... niron-pounce:1.0.8 --stdio`. See [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) for Tailscale Serve, Cloudflare Tunnel, reverse proxies and PaaS.
+
 ### Cloudflare Workers
 
 Workers & Pages -> create a Worker -> connect this repository -> build `npm ci`, deploy `npm run deploy`. Or locally: `npm ci`, `npx wrangler login`, `npm run deploy`.
@@ -47,7 +62,7 @@ Workers & Pages -> create a Worker -> connect this repository -> build `npm ci`,
 ### Smoke checks
 
 ```sh
-curl -s -i https://<your-worker>/health | head -n 8          # 200 ok + x-pounce-version: 1.0.4 etc.
+curl -s -i https://<your-worker>/health | head -n 8          # 200 ok + x-pounce-version: 1.0.8 etc.
 curl -s -o /dev/null -w '%{http_code}\n' https://<your-worker>/mcp   # 401 without a token
 ```
 
@@ -56,12 +71,15 @@ curl -s -o /dev/null -w '%{http_code}\n' https://<your-worker>/mcp   # 401 witho
 | Symptom | Cause | What Pounce does |
 |---|---|---|
 | `MCP connection is unavailable` on a PC, client cannot start or reconnect | extra hop (relay, port, firewall, sleeping idle connection) | 1.0.4: stdio bridge — the client spawns the proxy itself, there is no connection to lose |
-| Repo tools misbehave from clients without routing headers | `Mcp-Param-owner` / `Mcp-Param-repo` missing | fills them from validated `owner`/`repo` arguments (`POUNCE_NORMALIZE=0` disables) |
+| Repo tools misbehave from clients without routing headers | `Mcp-Param-owner` / `Mcp-Param-repo` missing | fills them from validated `owner`/`repo` arguments (`POUNCE_NORMALIZE=0` disables); other `Mcp-Param-*` headers are forwarded |
 | `MCP connection is unavailable` after an idle pause | no keep-alive through proxies/clients | `: keep-alive` comments between complete events (default 15 s) |
-| `MCP connection is unavailable` during a long tool call (large `push_files`) | upstream works for 10-60+ s before its first byte; the client times out waiting | **1.0.3:** an SSE stream with keep-alive comments starts immediately for authenticated calls, upstream SSE/JSON is forwarded into it; `POUNCE_HEADER_TIMEOUT_MS` raised to 300 s in `wrangler.toml` |
+| `MCP connection is unavailable` during a long tool call (large `push_files`) | upstream works for 10-60+ s before its first byte; the client times out waiting | **1.0.3:** an SSE stream with keep-alive comments starts immediately for authenticated calls, upstream SSE/JSON is forwarded into it; **1.0.8:** default header timeout 300 s and request body limit 5 MiB |
 | Flaky link, transient reset between you and the endpoint | single connection error drops the call | `retries` (1.0.4) repeats **read-only** JSON-RPC methods (`initialize`, `tools/list`, ...) only; writes are never repeated |
-| Session dies after the client sends a protocol version upstream rejects | `mcp-protocol-version` passthrough | `protocolVersion` pins the version sent upstream |
-| `contents API returned malformed Git blob SHA "..."` on read | upstream mixes SHA-256 blob ids with SHA-1 handling (issue #4066) | opt-in verified recovery: pinned commit -> tree -> blob, Git blob SHA-256 compared, official answer format; writes never use REST |
+| Session dies after the client sends a protocol version upstream rejects | `mcp-protocol-version` passthrough | `protocolVersion` pins the version sent upstream; `autoProtocol` remembers the upstream version and downgrades later requests |
+| `contents API returned malformed Git blob SHA "..."` on read | upstream mixes SHA-256 blob ids with SHA-1 handling (issue #4066) | opt-in verified recovery: pinned commit -> tree -> blob, Git blob SHA-256 compared, official answer format; large files return `ResourceLink`; writes never use REST |
+| Chatbox `header mismatch: missing Mcp-Param-owner` / `server/discover` 400 | Chatbox Auto mode requests 2026-07-28 while GitHub negotiates 2025-11-25 and enforces `Mcp-Param-*` | `normalize` fills the headers; `POUNCE_PROTOCOL_VERSION=2025-11-25` pins legacy; optional `POUNCE_LEGACY_DISCOVER=1` and `POUNCE_AGGREGATE_TOOLS=1` |
+| `invalid Host header` behind a reverse proxy / Tailscale / Docker | local server only accepted loopback Host | `POUNCE_HOST`, `POUNCE_ALLOWED_HOSTS`, `POUNCE_TRUST_PROXY` (loopback remains the default) |
+| Large `get_file_contents` breaks 1 MiB SSE clients | modern protocol duplicates the body in `structuredContent` | large files return a `ResourceLink`; no body duplication in `structuredContent` |
 | Worker 500 / 1101 with no explanation | uncaught exceptions, 204/304 body rules, reader races | nothing escapes `fetch`: JSON 500 with `x-pounce-error: config|internal` and a redacted `console.error` line; null-body replies; exception-safe stream release |
 | Bad `POUNCE_*` binding breaks every request | `wrangler deploy` drops dashboard plaintext variables | variables live in `wrangler.toml [vars]`; config errors name the variable |
 | Fallback silently not applied | — | `POUNCE_DIAG` (default: fallback flag) appends `[pounce:fallback:<reason>]` — `ineligible`, `shape`, `content-shape`, `pattern`, `rest:<status>` |
@@ -71,11 +89,15 @@ curl -s -o /dev/null -w '%{http_code}\n' https://<your-worker>/mcp   # 401 witho
 - A GitHub PAT is still required and still belongs in the MCP client (or in `pounce.config.json` / a token file), not in the proxy code.
 - Keep-alive keeps the client connection open; it cannot make upstream faster, cannot prevent GitHub secondary rate limits, and cannot fix a client-side timeout configured shorter than the upstream work.
 - Pounce is a proxy, not a replacement for the official GitHub MCP server and not a security boundary: it runs with your token and your account's quotas.
-- The SHA-256 recovery is read-only, opt-in, for regular files below 1 MiB with up to 16 path segments; symlinks, submodules, permission errors and hash mismatches return the original error.
-- Early SSE applies to authenticated calls (`mcp-session-id` present) that are not the SHA-256 repair path and are not retried; `initialize` responses are forwarded unchanged.
+- The SHA-256 recovery is read-only, opt-in, for regular files; files below 512 KiB on modern protocol (1 MiB on legacy) are returned inline, larger files return a `ResourceLink`; symlinks, submodules, permission errors and hash mismatches return the original error.
+- Early SSE applies to authenticated calls that are not the SHA-256 repair path and are not retried; `initialize` responses are forwarded unchanged.
 - Retries apply to read-only JSON-RPC methods only and only when `retries` > 0; tool calls that write are sent exactly once.
+- `POUNCE_STREAM_BODIES=1` streams bodies over 1 MiB without parsing them, so header normalization and SHA-256 candidate detection are skipped for those requests.
+- `POUNCE_LEGACY_DISCOVER=1`, `POUNCE_AGGREGATE_TOOLS=1`, `POUNCE_AUTO_PROTOCOL=1`, `POUNCE_AUTH_401=1` and `POUNCE_GET_TIMEOUT_MS` are opt-in compatibility switches.
 - Stdio mode handles one JSON-RPC line per line and forwards replies as lines; server-initiated streams (`GET /mcp` SSE) are not implemented over stdio.
 - OAuth discovery, legacy dual-endpoint SSE and offline GitHub access are unsupported.
+- Docker stdio can leave orphan containers if the client crashes; use `--init` and prefer HTTP mode for long-lived sessions.
+- Deferred to future versions (P2, not in 1.0.8): standalone binary spike (Bun/Deno compile or Node SEA) and a possible Go/Rust rewrite. See [docs/ROADMAP.md](docs/ROADMAP.md).
 
 ## Configuration
 
@@ -95,4 +117,4 @@ npm run test:worker   # mocked GitHub through workerd (miniflare)
 npm run bench
 ```
 
-Validation history: [docs/VALIDATION.md](docs/VALIDATION.md) · Release notes: [docs/RELEASE_NOTES.md](docs/RELEASE_NOTES.md) · Clients: [docs/CLIENTS.md](docs/CLIENTS.md) · Changes: [CHANGELOG.md](CHANGELOG.md) · License: [0BSD](LICENSE).
+Validation history: [docs/VALIDATION.md](docs/VALIDATION.md) · Release notes: [docs/RELEASE_NOTES.md](docs/RELEASE_NOTES.md) · Clients: [docs/CLIENTS.md](docs/CLIENTS.md) · Deployment: [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) · Changes: [CHANGELOG.md](CHANGELOG.md) · License: [0BSD](LICENSE).

@@ -60,3 +60,61 @@ test('streamed body limit also applies with no Content-Length',async()=>{
  const body=new ReadableStream<Uint8Array>({start(c){c.enqueue(new TextEncoder().encode('{"long":'));c.enqueue(new TextEncoder().encode('true}'));c.close()}});
  const r=await p(request('/mcp',{method:'POST',headers:auth,body,duplex:'half'} as RequestInit));assert.equal(r.status,413);
 });
+test('arbitrary Mcp-Param headers are forwarded while owner/repo are normalized',async()=>{
+ let seen=new Headers();
+ const p=createProxy({fetcher:async(_,init)=>{seen=new Headers(init?.headers);return new Response(null,{status:202});}});
+ await p(request('/mcp',{method:'POST',headers:{...auth,'mcp-param-region':'eu'},body:call}));
+ assert.equal(seen.get('mcp-param-region'),'eu');
+ assert.equal(seen.get('mcp-param-owner'),'luwn-dev');
+ assert.equal(seen.get('mcp-param-repo'),'Niron-Pounce');
+});
+test('legacy discover returns a clean JSON-RPC error without contacting upstream',async()=>{
+ let calls=0;
+ const p=createProxy({legacyDiscover:true,fetcher:async()=>{calls++;return new Response(null,{status:202});}});
+ const r=await p(request('/mcp',{method:'POST',headers:auth,body:'{"jsonrpc":"2.0","id":11,"method":"server/discover"}'}));
+ assert.equal(r.status,200);assert.equal(calls,0);
+ const value=await r.json() as any;assert.equal(value.id,11);assert.equal(value.error.code,-32601);
+});
+test('tools/list pagination is aggregated for legacy clients when enabled',async()=>{
+ const bodies:string[]=[];
+ const p=createProxy({aggregateTools:true,fetcher:async(_,init)=>{
+  assert.equal(new Headers(init?.headers).get('authorization'),'Bearer test-token');
+  const body=new TextDecoder().decode(init?.body as Uint8Array);bodies.push(body);
+  if(bodies.length===1)return Response.json({jsonrpc:'2.0',id:12,result:{tools:[{name:'first'}],nextCursor:'page-2'}});
+  return Response.json({jsonrpc:'2.0',id:12,result:{tools:[{name:'second'}]}});
+ }});
+ const r=await p(request('/mcp',{method:'POST',headers:auth,body:'{"jsonrpc":"2.0","id":12,"method":"tools/list"}'}));
+ const value=await r.json() as any;
+ assert.deepEqual(value.result.tools.map((t:any)=>t.name),['first','second']);
+ assert.equal(value.result.nextCursor,undefined);
+ assert.equal(bodies.length,2);
+ assert.match(bodies[1]!,/"cursor":"page-2"/);
+});
+test('auto protocol remembers the upstream version and downgrades later requests',async()=>{
+ const seen:string[]=[];
+ const p=createProxy({autoProtocol:true,fetcher:async(_,init)=>{
+  const h=new Headers(init?.headers);seen.push((h.get('mcp-protocol-version')??'-')+'|'+new TextDecoder().decode(init?.body as Uint8Array));
+  return new Response('{"jsonrpc":"2.0","id":13,"result":{}}',{headers:{'content-type':'application/json','mcp-protocol-version':'2025-11-25'}});
+ }});
+ await p(request('/mcp',{method:'POST',headers:{...auth,'mcp-protocol-version':'2026-07-28'},body:'{"jsonrpc":"2.0","id":13,"method":"tools/list"}'}));
+ await p(request('/mcp',{method:'POST',headers:{...auth,'mcp-protocol-version':'2026-07-28'},body:'{"jsonrpc":"2.0","id":14,"method":"tools/list","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28"}}}'}));
+ assert.match(seen[1]!,/^2025-11-25\|/);
+ assert.match(seen[1]!,/"io\.modelcontextprotocol\/protocolVersion":"2025-11-25"/);
+});
+test('auth401 maps explicit upstream credential failures to HTTP 401',async()=>{
+ const p=createProxy({auth401:true,fetcher:async()=>Response.json({jsonrpc:'2.0',id:15,result:{isError:true,content:[{type:'text',text:'failed to get user: 401 Bad credentials'}]}})});
+ const r=await p(request('/mcp',{method:'POST',headers:auth,body:'{"jsonrpc":"2.0","id":15,"method":"tools/call","params":{"name":"get_me"}}'}));
+ assert.equal(r.status,401);assert.equal(r.headers.get('www-authenticate'),'Bearer');
+});
+test('GET timeout returns 405 instead of hanging when configured',async()=>{
+ const p=createProxy({getTimeoutMs:20,headerTimeoutMs:1000,fetcher:async(_,init)=>new Promise((_,reject)=>init!.signal!.addEventListener('abort',()=>reject(Error('timeout')),{once:true}))});
+ const r=await p(request('/mcp',{method:'GET',headers:auth}));
+ assert.equal(r.status,405);assert.equal(r.headers.get('allow'),'POST, DELETE');
+});
+test('streamBodies forwards a large body as a stream without parsing it',async()=>{
+ let streamed=false;
+ const p=createProxy({streamBodies:true,maxBodyBytes:2*1024*1024,fetcher:async(_,init)=>{streamed=init?.body instanceof ReadableStream;return new Response(null,{status:202});}});
+ const body='{"jsonrpc":"2.0","id":16,"method":"tools/call","params":{"name":"push_files","arguments":{"owner":"a","repo":"b","files":[{"path":"x","content":"'+'x'.repeat(1024*1024)+'"}]}}}';
+ const r=await p(request('/mcp',{method:'POST',headers:{...auth,'content-length':String(body.length)},body}));
+ assert.equal(r.status,202);assert.equal(streamed,true);
+});

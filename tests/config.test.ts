@@ -1,3 +1,30 @@
 import test from 'node:test';import assert from 'node:assert/strict';import {config} from '../src/config.ts';import worker from '../src/index.ts';
-test('configuration defaults and opt-out',()=>{assert.equal(config({}).heartbeatMs,15000);assert.equal(config({}).sha256Fallback,false);assert.equal(config({POUNCE_SHA256_FALLBACK:'1'}).sha256Fallback,true);assert.throws(()=>config({POUNCE_SHA256_FALLBACK:'yes'}));assert.equal(config({POUNCE_HEARTBEAT_MS:'0',POUNCE_NORMALIZE:'0'}).normalize,false);assert.throws(()=>config({POUNCE_HEARTBEAT_MS:'NaN'}));assert.throws(()=>config({POUNCE_ALLOWED_ORIGIN:'*'}));assert.throws(()=>config({POUNCE_NORMALIZE:'yes'}));});
+test('configuration defaults and opt-out',()=>{
+ assert.equal(config({}).heartbeatMs,15000);
+ assert.equal(config({}).maxBodyBytes,5242880);
+ assert.equal(config({}).headerTimeoutMs,300000);
+ assert.equal(config({}).sha256Fallback,false);
+ assert.equal(config({POUNCE_SHA256_FALLBACK:'1'}).sha256Fallback,true);
+ assert.throws(()=>config({POUNCE_SHA256_FALLBACK:'yes'}));
+ assert.equal(config({POUNCE_HEARTBEAT_MS:'0',POUNCE_NORMALIZE:'0'}).normalize,false);
+ assert.throws(()=>config({POUNCE_HEARTBEAT_MS:'NaN'}));
+ assert.throws(()=>config({POUNCE_ALLOWED_ORIGIN:'*'}));
+ assert.throws(()=>config({POUNCE_NORMALIZE:'yes'}));
+});
+test('host, proxy and compatibility flags are validated',()=>{
+ const options=config({POUNCE_HOST:'0.0.0.0',POUNCE_ALLOWED_HOSTS:'proxy.example,localhost:8787',POUNCE_TRUST_PROXY:'1',POUNCE_LEGACY_DISCOVER:'1',POUNCE_AGGREGATE_TOOLS:'1',POUNCE_AUTO_PROTOCOL:'1',POUNCE_AUTH_401:'1',POUNCE_GET_TIMEOUT_MS:'5000',POUNCE_STREAM_BODIES:'1'});
+ assert.equal(options.host,'0.0.0.0');
+ assert.deepEqual(options.allowedHosts,['proxy.example','localhost:8787']);
+ assert.equal(options.trustProxy,true);
+ assert.equal(options.legacyDiscover,true);
+ assert.equal(options.aggregateTools,true);
+ assert.equal(options.autoProtocol,true);
+ assert.equal(options.auth401,true);
+ assert.equal(options.getTimeoutMs,5000);
+ assert.equal(options.streamBodies,true);
+ assert.throws(()=>config({POUNCE_ALLOWED_HOSTS:'bad host'}));
+ assert.throws(()=>config({POUNCE_ALLOWED_HOSTS:'host:99999'}));
+ assert.throws(()=>config({POUNCE_HOST:'bad host'}));
+ assert.throws(()=>config({POUNCE_TRUST_PROXY:'yes'}));
+});
 test('worker entry validates requests and configuration',async()=>{assert.equal((await worker.fetch(new Request('https://worker.example/health'),{})).status,200);assert.equal((await worker.fetch(new Request('https://worker.example/mcp'),{})).status,401);assert.equal((await worker.fetch(new Request('https://worker.example/health'),{POUNCE_HEADER_TIMEOUT_MS:'-1'})).status,500);});

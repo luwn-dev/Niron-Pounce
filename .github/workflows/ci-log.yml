@@ -25,14 +25,16 @@ jobs:
         run: node --test --test-timeout=20000 tests/*.test.ts > ci-last.log 2>&1 || true
       - name: Publish ci-last.log to the ci-log branch
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          cp ci-last.log /tmp/ci-last.log
-          rm -rf /tmp/publish
-          mkdir -p /tmp/publish
-          cd /tmp/publish
-          git init -q
-          cp /tmp/ci-last.log ci-last.log
-          git add ci-last.log
-          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit -q -m "ci: test log"
-          git push -f "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" HEAD:refs/heads/ci-log
+          head=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)
+          if [ -z "$head" ]; then echo "no head sha, skipping"; exit 0; fi
+          gh api -X POST "repos/$GITHUB_REPOSITORY/git/refs" -f "ref=refs/heads/ci-log" -f "sha=$head" >/dev/null 2>&1 || true
+          existing=$(gh api "repos/$GITHUB_REPOSITORY/contents/ci-last.log?ref=ci-log" --jq .sha 2>/dev/null || true)
+          content=$(base64 -w0 ci-last.log)
+          if [ -n "$existing" ]; then
+            gh api -X PUT "repos/$GITHUB_REPOSITORY/contents/ci-last.log" -f "message=ci: test log" -f "content=$content" -f "branch=ci-log" -f "sha=$existing" >/dev/null
+          else
+            gh api -X PUT "repos/$GITHUB_REPOSITORY/contents/ci-last.log" -f "message=ci: test log" -f "content=$content" -f "branch=ci-log" >/dev/null
+          fi
+          echo "test log published to the ci-log branch"

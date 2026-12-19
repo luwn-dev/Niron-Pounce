@@ -1,4 +1,24 @@
 # Changelog
+## 1.0.8
+### P0 — release blockers and compatibility
+- Version 1.0.8 in `package.json`, `src/proxy.ts` (`/health` now reports 1.0.8) and README status.
+- Default `POUNCE_MAX_BODY_BYTES` raised from 1 MiB to 5 MiB (matching the upstream GitHub MCP limit); default `POUNCE_HEADER_TIMEOUT_MS` raised to 300 s for long `push_files` calls.
+- SHA-256 fallback: `structured` is detected from `params._meta` first, then the header; large files return a `ResourceLink` from the Contents API metadata instead of duplicating the body in `structuredContent` (512 KiB threshold on modern protocol, 1 MiB on legacy).
+- Local HTTP: `POUNCE_HOST`/`--host`, `POUNCE_ALLOWED_HOSTS` and `POUNCE_TRUST_PROXY` for Docker, Tailscale Serve and reverse proxies; loopback remains the default.
+- Docker: `Dockerfile` (Node 24 Alpine, non-root, healthcheck), `.dockerignore`, `docker-compose.yml`; docs for `--init` stdio and HTTP mode.
+- CI: Node 22/24/26 matrix, Docker build/smoke job, `ci-log.yml` publishes via `gh api` to avoid the repository object-format mismatch.
+- Chatbox: documented `POUNCE_PROTOCOL_VERSION=2025-11-25` + `normalize=1`; added opt-in `POUNCE_LEGACY_DISCOVER=1` (`server/discover` → JSON-RPC `-32601`) and `POUNCE_AGGREGATE_TOOLS=1` (`tools/list` pagination merge).
+
+### P1 — large files, protocol and deployment
+- Large-file handling: `ResourceLink` for >=512 KiB on modern protocol / >=1 MiB on legacy; 5 MiB request bodies; opt-in `POUNCE_STREAM_BODIES=1` streams bodies over 1 MiB without parsing.
+- Protocol: opt-in `POUNCE_AUTO_PROTOCOL=1` remembers the upstream `MCP-Protocol-Version` and downgrades later requests; arbitrary validated `Mcp-Param-*` headers are forwarded.
+- Optional compatibility: `POUNCE_AUTH_401=1` maps explicit upstream 401 tool errors to HTTP 401; `POUNCE_GET_TIMEOUT_MS` returns 405 for a timed-out GET instead of hanging.
+- Deployment docs: `docs/DEPLOYMENT.md` covers Docker, Tailscale Serve, Cloudflare Tunnel + Access, reverse proxies, PaaS and PAT security.
+- Tests: 57 Node tests, including large-file ResourceLink, `_meta` protocol detection, host/trust-proxy, legacy discover, tools/list aggregation, auto protocol, auth401, GET timeout and streamed bodies.
+
+### P2 — deferred to future versions (not in 1.0.8)
+- Standalone binary spike (Bun/Deno compile or Node SEA) and a possible Go/Rust rewrite are deferred and recorded in `docs/ROADMAP.md`; optional ETag cache and upstream tool-semantics work are also deferred.
+
 ## 1.0.7
 - `npm run bench` restored to `node benchmarks/proxy.ts` (1.0.6 dropped the command name).
 - The release workflow now also publishes the `npm test` output to `ci-last.log` on the `ci-log` branch, so a failing gate is readable without the Actions UI.

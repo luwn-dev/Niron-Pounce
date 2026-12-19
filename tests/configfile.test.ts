@@ -9,7 +9,7 @@ import {config} from '../src/config.ts';
 test('pounce.config.json maps onto POUNCE_* and the environment wins',()=>{
   const dir=mkdtempSync(join(tmpdir(),'pounce-'));
   const path=join(dir,'pounce.config.json');
-  writeFileSync(path,JSON.stringify({port:9123,heartbeatMs:20000,normalize:false,sha256Fallback:true,protocolVersion:'2025-11-25',token:'file-token',url:'https://worker.example/mcp'}));
+  writeFileSync(path,JSON.stringify({port:9123,heartbeatMs:20000,normalize:false,sha256Fallback:true,protocolVersion:'2025-11-25',token:'file-token',url:'https://worker.example/mcp',host:'0.0.0.0',allowedHosts:['proxy.example','localhost:8787'],trustProxy:true,legacyDiscover:true,aggregateTools:true,autoProtocol:true,auth401:true,getTimeoutMs:5000,streamBodies:true}));
   const env=loadEnv({POUNCE_CONFIG:path,POUNCE_PORT:'9999'});
   const options=config(env);
   assert.equal(env.POUNCE_PORT,'9999');
@@ -17,6 +17,15 @@ test('pounce.config.json maps onto POUNCE_* and the environment wins',()=>{
   assert.equal(options.normalize,false);
   assert.equal(options.sha256Fallback,true);
   assert.equal(options.protocolVersion,'2025-11-25');
+  assert.equal(options.host,'0.0.0.0');
+  assert.deepEqual(options.allowedHosts,['proxy.example','localhost:8787']);
+  assert.equal(options.trustProxy,true);
+  assert.equal(options.legacyDiscover,true);
+  assert.equal(options.aggregateTools,true);
+  assert.equal(options.autoProtocol,true);
+  assert.equal(options.auth401,true);
+  assert.equal(options.getTimeoutMs,5000);
+  assert.equal(options.streamBodies,true);
   assert.equal(resolveToken(env),'file-token');
   assert.equal(env.POUNCE_URL,'https://worker.example/mcp');
 });

@@ -9,6 +9,23 @@ function flag(name: string, value: string | undefined, fallback: boolean): boole
   throw new Error('Invalid ' + name);
 }
 
+function hostList(name: string, value: string | undefined): string[] | undefined {
+  if (value === undefined) return undefined;
+  const trimmed = value.trim();
+  if (trimmed === '') return undefined;
+  const parts = trimmed.split(',').map((part) => part.trim());
+  if (parts.some((part) => part === '')) throw new Error('Invalid ' + name);
+  for (const part of parts) {
+    if (!/^(\[[0-9a-fA-F:]+\]|[A-Za-z0-9.-]+)(:\d{1,5})?$/.test(part)) throw new Error('Invalid ' + name);
+    const port = part.match(/:(\d{1,5})$/);
+    if (port) {
+      const number = Number(port[1]);
+      if (number < 1 || number > 65535) throw new Error('Invalid ' + name);
+    }
+  }
+  return parts;
+}
+
 export function config(env:Record<string,string|undefined>):Options {
   function int(name:string, fallback:number,min:number,max:number){
     const raw=env[name];
@@ -55,19 +72,38 @@ export function config(env:Record<string,string|undefined>):Options {
       upstream=parsed.href;
     }
   }
+  let host:string|undefined;
+  const rawHost=env.POUNCE_HOST;
+  if(rawHost!==undefined){
+    const value=rawHost.trim();
+    if(value!==''){
+      if(!/^[A-Za-z0-9.:[\]-]+$/.test(value))throw new Error('Invalid POUNCE_HOST');
+      host=value;
+    }
+  }
+  const allowedHosts=hostList('POUNCE_ALLOWED_HOSTS',env.POUNCE_ALLOWED_HOSTS);
   const sha256Fallback=flag('POUNCE_SHA256_FALLBACK',env.POUNCE_SHA256_FALLBACK,false);
   const diagnose=flag('POUNCE_DIAG',env.POUNCE_DIAG,sha256Fallback);
   const options:Options={
     heartbeatMs:int('POUNCE_HEARTBEAT_MS',15000,0,120000),
-    maxBodyBytes:int('POUNCE_MAX_BODY_BYTES',1048576,1024,16777216),
-    headerTimeoutMs:int('POUNCE_HEADER_TIMEOUT_MS',60000,1000,300000),
+    maxBodyBytes:int('POUNCE_MAX_BODY_BYTES',5242880,1024,16777216),
+    headerTimeoutMs:int('POUNCE_HEADER_TIMEOUT_MS',300000,1000,300000),
     normalize:flag('POUNCE_NORMALIZE',env.POUNCE_NORMALIZE,true),
     sha256Fallback,
     diagnose,
     allowedOrigin:origin,
-    retries:int('POUNCE_RETRIES',0,0,5)
+    retries:int('POUNCE_RETRIES',0,0,5),
+    trustProxy:flag('POUNCE_TRUST_PROXY',env.POUNCE_TRUST_PROXY,false),
+    legacyDiscover:flag('POUNCE_LEGACY_DISCOVER',env.POUNCE_LEGACY_DISCOVER,false),
+    aggregateTools:flag('POUNCE_AGGREGATE_TOOLS',env.POUNCE_AGGREGATE_TOOLS,false),
+    autoProtocol:flag('POUNCE_AUTO_PROTOCOL',env.POUNCE_AUTO_PROTOCOL,false),
+    auth401:flag('POUNCE_AUTH_401',env.POUNCE_AUTH_401,false),
+    getTimeoutMs:int('POUNCE_GET_TIMEOUT_MS',0,0,300000),
+    streamBodies:flag('POUNCE_STREAM_BODIES',env.POUNCE_STREAM_BODIES,false)
   };
   if(protocolVersion)options.protocolVersion=protocolVersion;
   if(upstream)options.upstream=upstream;
+  if(host)options.host=host;
+  if(allowedHosts)options.allowedHosts=allowedHosts;
   return options;
 }

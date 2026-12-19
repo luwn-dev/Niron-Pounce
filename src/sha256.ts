@@ -19,7 +19,10 @@ export function candidate(x:unknown,headers:Headers):Call|undefined{
   if(path.length>16||path.some(p=>!p||p==='.'||p==='..'||/[\\%\x00-\x1f\x7f]/.test(p)))return;
   if(a.sha!==undefined&&!hex(a.sha))return;
   if(a.ref!==undefined&&(typeof a.ref!=='string'||a.ref.length>512||!a.ref||/[\\%\x00-\x20\x7f]/.test(a.ref)||a.ref.split('/').some(p=>!p||p==='.'||p==='..')))return;
-  return {id:x.id,owner:a.owner,repo:a.repo,path,ref:(a.sha??a.ref) as string|undefined,structured:headers.get('mcp-protocol-version')==='2026-07-28'};
+  const meta=obj(x.params._meta)?x.params._meta:undefined;
+  const metaVersion=meta&&typeof meta['io.modelcontextprotocol/protocolVersion']==='string'?meta['io.modelcontextprotocol/protocolVersion']:undefined;
+  const version=metaVersion??headers.get('mcp-protocol-version')??undefined;
+  return {id:x.id,owner:a.owner,repo:a.repo,path,ref:(a.sha??a.ref) as string|undefined,structured:version==='2026-07-28'};
 }
 function requireOK(ok:unknown):asserts ok {if(!ok)throw new Error('Unverified GitHub response');}
 async function boundedJSON(response:Response):Promise<Obj>{
@@ -66,6 +69,21 @@ async function verifiedFile(call:Call,expected:string,fetcher:typeof fetch,autho
       const entry:unknown=found[0];requireOK(obj(entry)&&hex(entry.sha));
       if(i<call.path.length-1){requireOK(entry.type==='tree'&&entry.mode==='040000');treeSha=entry.sha;}
       else requireOK(entry.type==='blob'&&['100644','100755'].includes(String(entry.mode))&&entry.sha.toLowerCase()===expected.toLowerCase());
+    }
+    // The Contents API gives the authoritative size and download URL without
+    // forcing the proxy to buffer a large blob. It also lets modern clients
+    // receive a ResourceLink instead of a duplicated body in structuredContent.
+    const contentsPath='/contents/'+call.path.map(encodeURIComponent).join('/')+'?ref='+encodeURIComponent(commit.sha);
+    const contents=await get(contentsPath);
+    requireOK(contents.type==='file'&&hex(contents.sha)&&contents.sha.toLowerCase()===expected.toLowerCase()&&typeof contents.size==='number'&&Number.isInteger(contents.size)&&contents.size>=0);
+    const maxInline=call.structured?512*1024:1024*1024;
+    if(contents.size>=maxInline){
+      requireOK(typeof contents.download_url==='string'&&contents.download_url.length>0);
+      const blocks=[
+        {type:'text',text:'successfully downloaded file (SHA: '+expected+') — verified by Pounce'},
+        {type:'resource_link',uri:contents.download_url,name:call.path.join('/'),title:call.path.join('/'),size:contents.size}
+      ];
+      return {isError:false,content:blocks,...(call.structured?{structuredContent:{content:blocks}}:{})};
     }
     const blob=await get('/git/blobs/'+expected);
     requireOK(hex(blob.sha)&&blob.sha.toLowerCase()===expected.toLowerCase()&&blob.encoding==='base64'&&typeof blob.content==='string'&&typeof blob.size==='number'&&Number.isInteger(blob.size)&&blob.size>=0&&blob.size<maxBlob);

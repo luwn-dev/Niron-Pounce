@@ -33,3 +33,15 @@ test('oversized chunked request returns 413 rather than resetting socket',async(
  assert.equal(code,413);
  }finally{server.closeAllConnections();server.close();}
 });
+test('allowed hosts and trusted proxy headers are opt-in',async()=>{
+ const server=createLocalServer(async r=>new Response('ok'),{allowedHosts:['proxy.example'],trustProxy:true});
+ server.listen(0,'127.0.0.1');await once(server,'listening');const a=server.address();assert.ok(a&&typeof a!=='string');
+ const url='http://127.0.0.1:'+a.port+'/mcp';
+ const status=(headers:Record<string,string>)=>new Promise<number>((resolve,reject)=>{const req=request(url,{headers},res=>{res.resume();resolve(res.statusCode!)});req.on('error',reject);req.end()});
+ try{
+  assert.equal(await status({host:'proxy.example'}),200);
+  assert.equal(await status({host:'evil.example'}),403);
+  assert.equal(await status({host:'127.0.0.1:'+a.port,'x-forwarded-host':'proxy.example'}),200);
+  assert.equal(await status({host:'127.0.0.1:'+a.port,'x-forwarded-host':'evil.example'}),403);
+ }finally{server.closeAllConnections();server.close();}
+});

@@ -7,16 +7,20 @@ concurrency:
   cancel-in-progress: true
 jobs:
   full:
-    name: full (Linux)
+    name: full (Linux, Node ${{ matrix.node }})
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        node: [22, 24, 26]
     steps:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
       - uses: actions/setup-node@v6
         with:
-          node-version: 24
+          node-version: ${{ matrix.node }}
       - run: npm install --package-lock-only --ignore-scripts --no-audit --no-fund
       - run: npm ci
       - run: npm test
@@ -39,3 +43,25 @@ jobs:
       - name: Source tests
         run: node --test --test-timeout=20000 tests/*.test.ts
         timeout-minutes: 5
+  docker:
+    name: docker build and smoke
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Build image
+        run: docker build -t niron-pounce:ci .
+      - name: Smoke test container
+        run: |
+          docker run -d --name pounce-ci -p 127.0.0.1:18787:8787 \
+            -e POUNCE_HOST=0.0.0.0 \
+            -e POUNCE_ALLOWED_HOSTS=127.0.0.1:18787,localhost:18787 \
+            niron-pounce:ci
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:18787/health >/dev/null; then break; fi
+            sleep 1
+          done
+          curl -fsS http://127.0.0.1:18787/health
+          docker rm -f pounce-ci

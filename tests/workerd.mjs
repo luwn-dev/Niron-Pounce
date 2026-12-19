@@ -10,6 +10,7 @@ const mf=new Miniflare(convertV4MiniflareOptions({modules:true,scriptPath:'dist/
    if(request.url===base+'/git/ref/heads/main')return Response.json({ref:'refs/heads/main',object:{type:'commit',sha:commit}});
    if(request.url===base+'/commits/'+commit)return Response.json({sha:commit,commit:{tree:{sha:tree}}});
    if(request.url===base+'/git/trees/'+tree)return Response.json({sha:tree,truncated:false,tree:[{path:'README.md',type:'blob',mode:'100644',sha}]});
+   if(request.url===base+'/contents/README.md?ref='+commit)return Response.json({type:'file',sha,size:6,download_url:'https://raw.githubusercontent.com/example/repo/'+commit+'/README.md?token=test'});
    if(request.url===base+'/git/blobs/'+sha)return Response.json({sha,size:6,encoding:'base64',content:'aGVsbG8K'});
    throw Error('unexpected REST route');
  }

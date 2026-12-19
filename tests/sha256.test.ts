@@ -9,8 +9,9 @@ const root='https://api.github.com/repos/example/repo';
 const requestBody={jsonrpc:'2.0',id:7,method:'tools/call',params:{name:'get_file_contents',arguments:{owner:'example',repo:'repo',path:'README.md',ref:'refs/heads/main'}}};
 const failure={jsonrpc:'2.0',id:7,result:{isError:true,content:[{type:'text',text:`failed to inspect repository file: contents API returned malformed Git blob SHA "${sha}"`}]}};
 const json=(value:unknown)=>Response.json(value);
-function setup(opts:{sse?:boolean,crOnly?:boolean,mode?:string,content?:string,status?:number,disabled?:boolean,error?:unknown,request?:unknown,lockdown?:boolean,protocol?:string}={}){
+function setup(opts:{sse?:boolean,crOnly?:boolean,mode?:string,content?:string,status?:number,disabled?:boolean,error?:unknown,request?:unknown,lockdown?:boolean,protocol?:string,size?:number}={}){
  const urls:string[]=[];
+ let blobCalls=0;
  const original=opts.error??failure;
  const p=createProxy({sha256Fallback:!opts.disabled,fetcher:async(url,init)=>{
    urls.push(String(url));
@@ -26,17 +27,18 @@ function setup(opts:{sse?:boolean,crOnly?:boolean,mode?:string,content?:string,s
    if(url===root+'/git/ref/heads/main')return json({ref:'refs/heads/main',object:{type:'commit',sha:commit}});
    if(url===root+'/commits/'+commit)return json({sha:commit,commit:{tree:{sha:tree}}});
    if(url===root+'/git/trees/'+tree)return json({sha:tree,truncated:false,tree:[{path:'README.md',type:'blob',mode:opts.mode??'100644',sha}]});
-   if(url===root+'/git/blobs/'+sha)return opts.status?new Response(null,{status:opts.status}):json({sha,encoding:'base64',size:6,content:opts.content??bytes.toString('base64')});
+   if(url===root+'/contents/README.md?ref='+commit)return json({type:'file',sha,size:opts.size??6,download_url:'https://raw.githubusercontent.com/example/repo/'+commit+'/README.md?token=test'});
+   if(url===root+'/git/blobs/'+sha){blobCalls++;return opts.status?new Response(null,{status:opts.status}):json({sha,encoding:'base64',size:6,content:opts.content??bytes.toString('base64')});}
    throw Error('unexpected URL '+url);
  }});
  const run=()=>p(new Request('http://localhost/mcp',{method:'POST',headers:{authorization:'Bearer mock-only','content-type':'application/json',...(opts.protocol?{'mcp-protocol-version':opts.protocol}:{}),...(opts.lockdown?{'x-mcp-lockdown':'true'}:{})},body:JSON.stringify(opts.request??requestBody)}));
- return {run,urls};
+ return {run,urls,blobCalls:()=>blobCalls};
 }
 test('repairs matching SHA-256 failure with verified file and same JSON-RPC id',async()=>{
  const {run,urls}=setup();const r=await (await run()).json() as any;
  assert.equal(r.id,7);assert.equal(r.result.isError,false);
  assert.equal(r.result.content[1].resource.text,'hello\n');
- assert.equal(urls.length,5);
+ assert.equal(urls.length,6);
 });
 test('repairs SSE event split across chunks without losing event id',async()=>{
  const {run}=setup({sse:true});const r=await run();assert.equal(r.headers.get('mcp-session-id'),'s');
@@ -55,7 +57,7 @@ test('fallback disabled, lockdown, wrong request id and unrelated errors never c
 });
 
 test('CR-only SSE is repaired with an intact event boundary',async()=>{
- const {run}=setup({sse:true,crOnly:true});const text=await (await run()).text();
+ const {run}=setup({sse:true,crOnly:true});const text=await run().then(r=>r.text());
  assert.match(text,/id: 9\r/);
  const data=text.split('\r').find(x=>x.startsWith('data: '))!;
  assert.equal(JSON.parse(data.slice(6)).result.content[1].resource.text,'hello\n');
@@ -63,7 +65,7 @@ test('CR-only SSE is repaired with an intact event boundary',async()=>{
 
 test('uses default branch without a supplied ref',async()=>{
  const {run,urls}=setup({request:{...requestBody,params:{...requestBody.params,arguments:{owner:'example',repo:'repo',path:'README.md'}}}});
- const x=await (await run()).json() as any;assert.equal(x.result.content[1].resource.text,'hello\n');assert.equal(urls.length,6);
+ const x=await (await run()).json() as any;assert.equal(x.result.content[1].resource.text,'hello\n');assert.equal(urls.length,7);
 });
 test('successful upstream response, SHA-1 errors and traversal requests stay unchanged',async()=>{
  const good={jsonrpc:'2.0',id:7,result:{content:[{type:'text',text:'success'}]}};
@@ -109,4 +111,29 @@ test('a modern structured null error can be repaired, nonempty structured metada
  const protectedResult={...failure,result:{...failure.result,structuredContent:{policy:'opaque'}}};
  const rejected=setup({protocol:'2026-07-28',error:protectedResult});
  assert.deepEqual(await (await rejected.run()).json(),protectedResult);assert.equal(rejected.urls.length,1);
+});
+test('large structured file returns a ResourceLink without duplicating the body',async()=>{
+ const {run,blobCalls}=setup({protocol:'2026-07-28',size:518*1024});
+ const value=await (await run()).json() as any;
+ assert.equal(value.result.isError,false);
+ assert.equal(value.result.content[1].type,'resource_link');
+ assert.equal(value.result.structuredContent.content[1].type,'resource_link');
+ assert.equal(value.result.content[1].size,518*1024);
+ assert.equal(blobCalls(),0);
+ assert.ok(JSON.stringify(value).length<1024*1024);
+});
+test('large legacy file returns a ResourceLink and no structuredContent',async()=>{
+ const {run,blobCalls}=setup({protocol:'2025-11-25',size:1024*1024});
+ const value=await (await run()).json() as any;
+ assert.equal(value.result.isError,false);
+ assert.equal(value.result.content[1].type,'resource_link');
+ assert.equal(value.result.structuredContent,undefined);
+ assert.equal(blobCalls(),0);
+});
+test('structured detection prefers the _meta protocol version over the header',async()=>{
+ const request={...requestBody,params:{...requestBody.params,_meta:{'io.modelcontextprotocol/protocolVersion':'2026-07-28'}}};
+ const {run}=setup({protocol:'2025-11-25',request});
+ const value=await (await run()).json() as any;
+ assert.equal(value.result.isError,false);
+ assert.ok(value.result.structuredContent);
 });
