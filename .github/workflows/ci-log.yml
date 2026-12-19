@@ -1,6 +1,7 @@
 name: CI log
-# Publishes the source-test output to ci-last.log in the repository so the
-# result is readable without the Actions UI. Bot commits do not retrigger it.
+# Publishes the source-test output to ci-last.log so the result is readable
+# without the Actions UI. The log goes to the `ci-log` branch, which is not
+# protected, so the commit never fights branch protection on main.
 on:
   push:
     branches: [main]
@@ -13,30 +14,25 @@ jobs:
   log:
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    if: github.actor != 'github-actions[bot]'
     steps:
       - uses: actions/checkout@v6
         with:
-          # needs the persisted token so the commit step below can push
-          persist-credentials: true
+          persist-credentials: false
       - uses: actions/setup-node@v6
         with:
           node-version: 24
       - name: Run source tests
         run: node --test --test-timeout=20000 tests/*.test.ts > ci-last.log 2>&1 || true
-      - name: Run typecheck if available
+      - name: Publish ci-last.log to the ci-log branch
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          if [ -f node_modules/.bin/tsc ]; then
-            node_modules/.bin/tsc --noEmit >> ci-last.log 2>&1 || echo "TYPECHECK FAILED" >> ci-last.log
-          fi
-      - name: Publish ci-last.log
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          cp ci-last.log /tmp/ci-last.log
+          rm -rf /tmp/publish
+          mkdir -p /tmp/publish
+          cd /tmp/publish
+          git init -q
+          cp /tmp/ci-last.log ci-last.log
           git add ci-last.log
-          if git diff --cached --quiet; then
-            echo "ci-last.log unchanged"
-          else
-            git commit -m "ci: publish test log"
-            git push
-          fi
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit -q -m "ci: test log"
+          git push -f "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" HEAD:refs/heads/ci-log

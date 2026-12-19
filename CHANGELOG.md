@@ -1,4 +1,14 @@
 # Changelog
+## 1.0.5
+- Parity with the hosted GitHub MCP server (`github/github-mcp-server` @ d1b59730), see `docs/UPSTREAM-PARITY.md`:
+  - The hosted server is **stateless** (`StreamableHTTPOptions{Stateless: true}`), so the early-SSE keep-alive path no longer requires an `mcp-session-id` header — previously it only engaged for clients that happened to have a session, i.e. almost never. It is now used for every POST with an SSE `Accept` that expects a reply: `initialize` is still forwarded unchanged and notifications (no `id`) stay on the plain path.
+  - Toolset and read-only routes are supported: `/mcp/readonly`, `/mcp/insiders`, `/mcp/readonly/insiders`, `/mcp/x/<toolset>` and the same with a mode, each forwarded to the matching upstream URL. Unknown shapes still return 404.
+  - `?features=...` is forwarded (it was rejected with 400); any other query parameter is still rejected.
+  - `X-MCP-Exclude-Tools` and `X-MCP-Features` are forwarded; `Mcp-Method` and `Mcp-Name` are now part of the forwarded header set.
+  - `normalize` fills `Mcp-Method` and `Mcp-Name` (tools/call, prompts/get, resources/read) from the body when the client omits them, matching the server's own `WithMCPParse` derivation.
+  - A pinned `protocolVersion` now rewrites `params._meta["io.modelcontextprotocol/protocolVersion"]` as well as the header, because the server prefers `_meta`.
+  - An empty upstream answer on the early-SSE path becomes a JSON-RPC error frame (`pounce: empty upstream response`) instead of `data: {}`.
+- CI: `ci-log.yml` publishes the source-test output to `ci-last.log` on the unprotected `ci-log` branch.
 ## 1.0.4
 - `src/stdio.ts`: stdio transport for desktop clients (VS Code Roo Code, Claude Desktop, Cursor, Continue). It spawns nothing extra: each stdin JSON-RPC line goes through `createProxy` in-process, the response (JSON or SSE, with keep-alive comments dropped) is written back as one line, `mcp-session-id` and `mcp-protocol-version` are remembered between calls, and an upstream failure becomes a JSON-RPC error reply instead of silence. `POUNCE_URL` switches the bridge to a remote/Worker endpoint.
 - `pounce.config.json` support (`src/configfile.ts`): port, token/tokenFile, url, heartbeat/timeout/size limits, normalize, SHA-256 fallback, diagnose, allowedOrigin, upstream, protocolVersion, retries. Search order `POUNCE_CONFIG`, `./pounce.config.json`, `~/.pounce/config.json`; environment variables override file values; unknown keys are rejected.
@@ -26,16 +36,3 @@
 - SHA-256 fallback: lazily allocated frame buffer, 512 KiB frame cap, hex-table digest, HTTP status in REST errors, `[pounce:fallback:<reason>]` diagnostics (ineligible, shape, content-shape, pattern, rest:<status>), last-event-id veto removed for POST.
 - Deployment: `POUNCE_SHA256_FALLBACK = "1"` declared in `wrangler.toml`; plaintext variables created in the Cloudflare dashboard are removed by `wrangler deploy`.
 - CI: lockfile refresh step before `npm ci`; tag-triggered release workflow.
-## 1.0.0-rc.3
-- Make verified SHA-256 read responses compatible with the official blob-SHA status and modern structured content for safe subsequent writes.
-- Preserve write requests, SHA values, errors and no-retry behavior; verify actual SHA-256 create/update/conflict/delete via a disposable GitHub branch.
-- Document safe update workflow and upstream fixes; no direct REST write fallback.
-## 1.0.0-rc.2
-- Opt-in SHA-256 file-read recovery for GitHub MCP #4066 on local and Worker transports; verify pinned tree and blob hash, preserve original errors on failure.
-- Add JSON/SSE regression and fail-closed tests; document compatibility configuration and limits.
-## 1.0.0-rc.1
-- Shared GitHub MCP proxy core with PAT passthrough, optional owner/repo header correction and bounded request parsing.
-- SSE idle comments at complete event boundaries, cancellation and backpressure.
-- Cloudflare Worker and local Node server, Windows and Unix launchers.
-- Automated tests, reproducible benchmark and bilingual setup docs.
-- Stable release remains gated on actual upstream and client verification.
