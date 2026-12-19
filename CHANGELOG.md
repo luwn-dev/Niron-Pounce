@@ -1,4 +1,12 @@
 # Changelog
+## 1.0.4
+- `src/stdio.ts`: stdio transport for desktop clients (VS Code Roo Code, Claude Desktop, Cursor, Continue). It spawns nothing extra: each stdin JSON-RPC line goes through `createProxy` in-process, the response (JSON or SSE, with keep-alive comments dropped) is written back as one line, `mcp-session-id` and `mcp-protocol-version` are remembered between calls, and an upstream failure becomes a JSON-RPC error reply instead of silence. `POUNCE_URL` switches the bridge to a remote/Worker endpoint.
+- `pounce.config.json` support (`src/configfile.ts`): port, token/tokenFile, url, heartbeat/timeout/size limits, normalize, SHA-256 fallback, diagnose, allowedOrigin, upstream, protocolVersion, retries. Search order `POUNCE_CONFIG`, `./pounce.config.json`, `~/.pounce/config.json`; environment variables override file values; unknown keys are rejected.
+- New variables: `POUNCE_TOKEN`, `POUNCE_TOKEN_FILE`, `POUNCE_URL`, `POUNCE_UPSTREAM`, `POUNCE_PROTOCOL_VERSION` (pin `mcp-protocol-version` sent upstream), `POUNCE_RETRIES` (retries for read-only JSON-RPC methods only), `POUNCE_STDIO`.
+- `GET /health?format=json` returns the effective configuration; `/health` headers add `x-pounce-upstream` and `x-pounce-protocol`.
+- `src/local.ts` is now a CLI: `--stdio`, `--port`, `--config`, `--help`. `npm run stdio` / `npm run mcp` start the stdio bridge.
+- Docs: `docs/CLIENTS.md` (per-client setup and troubleshooting), `docs/pounce.config.schema.json`, example `pounce.config.example.json`.
+- No behaviour change for existing Worker deployments: new options are opt-in.
 ## 1.0.3
 - Early SSE keep-alive: for authenticated POST calls (an `mcp-session-id` header is present and the call is not the SHA-256 repair path) the proxy answers `200 text/event-stream` immediately and emits `: keep-alive` comments every `POUNCE_HEARTBEAT_MS` while waiting for upstream, instead of staying silent until upstream headers arrive. This is the fix for client timeouts ("MCP connection is unavailable") on long `push_files` calls.
 - Shipped `wrangler.toml` sets `POUNCE_HEADER_TIMEOUT_MS = "300000"` so long upstream tool calls are not aborted by the proxy before the client's own timeout.
