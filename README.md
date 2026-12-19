@@ -4,7 +4,7 @@
 [![Release](https://img.shields.io/github/v/release/luwn-dev/Niron-Pounce)](https://github.com/luwn-dev/Niron-Pounce/releases)
 [![License: 0BSD](https://img.shields.io/badge/license-0BSD-blue.svg)](LICENSE)
 [![Node.js](https://img.shields.io/badge/Node.js-22.18%2B-339933?logo=node.js&logoColor=white)](https://nodejs.org/)
-[![VirusTotal](https://img.shields.io/badge/VirusTotal-scan%20repo%20URL-394eff?logo=virustotal&logoColor=white)](https://www.virustotal.com/gui/home/url)
+[![VirusTotal](https://img.shields.io/badge/VirusTotal-repo%20URL%20report-394eff?logo=virustotal&logoColor=white)](https://www.virustotal.com/gui/url/45c9ea7740affa0af0be8cfb1d82d12c53e6352579ed6493ffddd9e63d3db74d)
 
 **Drop-in proxy for the official GitHub MCP endpoint.** Fixes the failures real MCP clients hit and adds a verified read recovery:
 
