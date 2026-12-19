@@ -1,0 +1,58 @@
+
+> niron-pounce@1.0.7 test
+> node --test --test-timeout=20000 tests/*.test.ts
+
+pounce configuration error: Invalid POUNCE_HEADER_TIMEOUT_MS
+✔ configuration defaults and opt-out (1.123702ms)
+✔ worker entry validates requests and configuration (32.209106ms)
+✔ pounce.config.json maps onto POUNCE_* and the environment wins (1.529306ms)
+✔ bad config files and missing tokens fail loudly (139.356842ms)
+✔ real loopback HTTP bridge handles POST and rejects DNS rebinding Host (29.083078ms)
+✔ disconnect cancels in-flight response (11.319691ms)
+✔ oversized chunked request returns 413 rather than resetting socket (12.413696ms)
+✔ toolset and read-only URL variants map to the matching upstream URL (28.995795ms)
+✔ the features query parameter is forwarded, any other query is rejected (0.950649ms)
+✔ Mcp-Method and Mcp-Name are projected from the body when the client omits them (1.457337ms)
+✔ exclude-tools and feature headers reach upstream unchanged (0.368408ms)
+✔ a pinned protocol version also rewrites the _meta value the upstream prefers (0.421558ms)
+✔ early SSE keep-alive does not need a session id, skips initialize and notifications (6.761919ms)
+✔ an empty upstream answer becomes a JSON-RPC error frame, not an empty object (0.614611ms)
+✔ normalizes routing without changing exact body or session (24.609093ms)
+✔ routing, auth, origin, methods and size fail closed (3.898293ms)
+✔ GET resume and DELETE forward session; empty 202 remains empty (0.850718ms)
+✔ redirect never followed and upstream failures sanitized (0.721973ms)
+✔ explicit CORS preflight opt-in (0.819721ms)
+✔ normalization can be disabled; invalid routing values rejected when enabled (1.427411ms)
+✔ timeout aborts fetch without retries (20.297584ms)
+✔ a Connection-nominated authorization header is never forwarded (0.510233ms)
+✔ streamed body limit also applies with no Content-Length (0.661381ms)
+✔ repairs matching SHA-256 failure with verified file and same JSON-RPC id (33.473996ms)
+✔ repairs SSE event split across chunks without losing event id (7.957218ms)
+✔ fail closed for hash mismatch, symbolic link and forbidden REST access (6.068519ms)
+✔ fallback disabled, lockdown, wrong request id and unrelated errors never contact REST (2.731897ms)
+✔ CR-only SSE is repaired with an intact event boundary (5.948152ms)
+✔ uses default branch without a supplied ref (1.549436ms)
+✔ successful upstream response, SHA-1 errors and traversal requests stay unchanged (2.831818ms)
+✔ verified read returns the upstream-compatible blob SHA for subsequent writes (3.165513ms)
+✔ legacy protocol keeps content-only verified response (3.075342ms)
+✔ all write tools preserve exact 64-character SHA, body and upstream result (8.154738ms)
+✔ a modern structured null error can be repaired, nonempty structured metadata cannot (2.610393ms)
+✔ idle heartbeat only between complete events, including fragmented CRLF (75.776095ms)
+✔ cancel downstream cancels pending upstream (11.574596ms)
+✔ preserves bytes across all split positions; strips only initial BOM (31.661812ms)
+✔ upstream error propagated (0.649864ms)
+✔ slow consumer does not accumulate heartbeat messages (101.66888ms)
+✔ CR-only blank line permits idle heartbeat without altering event semantics (10.708973ms)
+✔ sse payload extraction drops keep-alive comments (0.991591ms)
+✔ stdio bridge forwards JSON and keeps session id and protocol version (21.065988ms)
+✔ stdio bridge unwraps an SSE body into JSON-RPC lines (0.486737ms)
+✔ stdio bridge reports upstream failures instead of hanging (0.456888ms)
+✔ stdio bridge forwards an upstream JSON-RPC error body unchanged (0.364892ms)
+ℹ tests 45
+ℹ suites 0
+ℹ pass 45
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 1293.179509
