@@ -4,7 +4,7 @@
 [![Release](https://img.shields.io/github/v/release/luwn-dev/Niron-Pounce)](https://github.com/luwn-dev/Niron-Pounce/releases)
 [![License: 0BSD](https://img.shields.io/badge/license-0BSD-blue.svg)](LICENSE)
 [![Node.js](https://img.shields.io/badge/Node.js-22.18%2B-339933?logo=node.js&logoColor=white)](https://nodejs.org/)
-[![VirusTotal](https://img.shields.io/badge/VirusTotal-repo%20URL%20report-394eff?logo=virustotal&logoColor=white)](https://www.virustotal.com/gui/url/45c9ea7740affa0af0be8cfb1d82d12c53e6352579ed6493ffddd9e63d3db74d)
+[![VirusTotal](https://img.shields.io/badge/VirusTotal-release%20archive%20report-394eff?logo=virustotal&logoColor=white)](https://www.virustotal.com/gui/file/80c0eb624961c030ec72a34c83ad513521565f6b73526241d9feff6d3b59c162)
 
 [English](README.md) · [0BSD](LICENSE)
 
